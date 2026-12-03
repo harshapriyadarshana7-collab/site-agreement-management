@@ -17,6 +17,16 @@ function download(fn) { try { fn(); toast('Excel file downloaded', 'ok'); } catc
 const IMG = 'assets/img/process-flow.jpg';
 const LOGO = 'assets/img/hutch-logo.png';
 const HERO = 'assets/img/hero-handshake.jpg';
+// monochrome telecom line art for the sign-in panel: towers, signal waves, linked sites, skyline
+const TELECOM_ART = `<svg class="telecom-art" viewBox="0 0 640 170" role="img" aria-label="Telecom towers linked by signal waves" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  <g stroke-width="1" opacity=".35"><path d="M0 160h640"/><path d="M8 160v-34h26v34M40 160v-52h22v52M70 160v-24h30v24M250 160v-40h24v40M282 160v-58h20v58M310 160v-30h28v30M520 160v-44h22v44M550 160v-28h30v28M590 160v-60h24v60"/></g>
+  <g stroke-width="1.6"><path d="M150 160l18-120 18 120M155 125h26M159 98h18M163 70h10M154 132l23-30M182 132l-23-30M158 104l17-26M178 104l-17-26"/><circle cx="168" cy="34" r="4"/><path d="M160 46h-6v10h6M176 46h6v10h-6"/></g>
+  <g stroke-width="1.6"><path d="M440 160l22-140 22 140M446 122h32M450 92h24M455 62h14M446 128l28-34M478 128l-28-34M451 98l21-30M473 98l-21-30"/><circle cx="462" cy="16" r="4.5"/><path d="M452 32h-7v12h7M472 32h7v12h-7M452 54h-6v10h6"/></g>
+  <g stroke-width="1.2" opacity=".75"><path d="M184 26a22 22 0 0 0 0-16M192 32a34 34 0 0 0 0-28M152 26a22 22 0 0 1 0-16M144 32a34 34 0 0 1 0-28"/><path d="M480 10a22 22 0 0 1 0 14M489 4a34 34 0 0 1 0 26M444 10a22 22 0 0 0 0 14M435 4a34 34 0 0 0 0 26"/></g>
+  <path d="M196 40C270 0 370 0 434 26" stroke-width="1.2" stroke-dasharray="3 6" opacity=".8"/>
+  <g stroke-width="1.2" opacity=".6"><path d="M60 60l40 -18 50 -8M500 40l50 14 40 26M300 80l40-22 40 4"/><circle cx="60" cy="60" r="3"/><circle cx="100" cy="42" r="3"/><circle cx="590" cy="80" r="3"/><circle cx="550" cy="54" r="3"/><circle cx="300" cy="80" r="3"/><circle cx="340" cy="58" r="3"/><circle cx="380" cy="62" r="3"/></g>
+  <g stroke-width="1.4"><path d="M352 120a22 22 0 0 1 34-18l-26 26a22 22 0 0 1-8-8z"/><path d="M369 111l12-12M368 128v32M356 160h24"/></g>
+</svg>`;
 function toast(msg, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind; el.textContent = msg;
@@ -179,14 +189,13 @@ function renderAuth(mode = 'login') {
   $('#app').innerHTML = `
   <div class="auth">
     <section class="auth-hero">
-      <div class="brand"><div class="logo-mark"><img src="${LOGO}" alt="HUTCH"></div><div><b style="font-size:15px">SAQ ⇄ Legal</b><div style="font-size:12px;opacity:.75">Landlord agreement desk</div></div></div>
-      <h1>Site Agreement Management</h1>
-      <p class="lead">One ticket per site, from management sheet to signed agreement — tracked against working-day TATs that skip weekends and Sri Lankan public holidays.</p>
-      <div class="chips">
-        <span class="chip">Draft by Legal · 3 wd</span><span class="chip">LL confirmation · 10 wd</span><span class="chip">Vendor signing · 14 wd</span><span class="chip">Handover to Legal · 2 wd</span>
+      <div class="hero-top">
+        <div class="brand"><div class="logo-mark"><img src="${LOGO}" alt="HUTCH"></div><div><b style="font-size:15px">SAQ ⇄ Legal</b><div style="font-size:12px;opacity:.75">Landlord agreement desk</div></div></div>
+        ${clockHTML().replace('class="clock"', 'class="clock hero-clock"')}
       </div>
+      <h1>Site Agreement Management</h1>
+      ${TELECOM_ART}
       <div class="hero-art"><img src="${HERO}" alt="SAQ and Legal agreeing a site lease beside telecom towers"></div>
-      <div class="clock-big">${clockHTML().replace('class="clock"', 'class="clock" style="align-items:flex-start;background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.15);color:#fff;display:inline-flex"')}</div>
     </section>
     <section class="auth-side">
       <div class="auth-top"><button class="iconbtn" id="thm" title="Toggle dark / light"><span class="theme-ic">${ic(curTheme() === 'dark' ? 'sun' : 'moon')}</span></button></div>
@@ -207,7 +216,6 @@ function renderAuth(mode = 'login') {
           <div id="autherr"></div>
           <button class="btn primary" style="padding:12px">${mode === 'login' ? 'Sign in' : 'Create account'}</button>
         </form>
-        <p class="small faint" style="margin-top:18px">Techno (vendor) has no login — SAQ tracks vendor work on each ticket.</p>
         ${window.SAM.backend.mode === 'demo' ? `<div class="banner warn small" style="margin-top:14px">${ic('alert')}<div><b>Demo mode</b> — data stays in this browser until Supabase is connected. Try admin <span class="mono">harshap@hutchison.lk / 1234</span>, or <span class="mono">pumuditha@demo.lk</span>, <span class="mono">yasiru@demo.lk</span> (runner), <span class="mono">legal@demo.lk</span> — password <span class="mono">1234</span>.</div></div>` : ''}
       </div>
     </section>
