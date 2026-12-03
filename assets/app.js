@@ -10,13 +10,11 @@ const S = { user: null, meta: null, counts: {}, chartRefs: [] };
 const TZ = 'Asia/Colombo';
 
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
-  let data = {};
-  try { data = await r.json(); } catch (e) {}
-  if (r.status === 401 && S.user) { S.user = null; renderAuth(); }
-  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
-  return data;
+  try { return await window.SAM.request(method, url, body); }
+  catch (e) { if (e.status === 401 && S.user) { S.user = null; renderAuth(); } throw e; }
 }
+function download(fn) { try { fn(); toast('Excel file downloaded', 'ok'); } catch (e) { toast(e.message, 'bad'); } }
+const IMG = 'assets/img/process-flow.jpg';
 function toast(msg, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind; el.textContent = msg;
@@ -158,7 +156,7 @@ function modal(html, cls = '') {
   return { el: $('.modal', root), close };
 }
 function showFlowImage() {
-  modal(`<div class="card-h"><h3>Process block diagram</h3><button class="btn ghost sm right" data-close>Close</button></div><div class="card-b" style="background:#fff;border-radius:0 0 14px 14px"><img src="/static/img/process-flow.jpg" style="width:100%;display:block" alt="SAQ and Legal landlord agreement process block diagram"></div>`, 'wide');
+  modal(`<div class="card-h"><h3>Process block diagram</h3><button class="btn ghost sm right" data-close>Close</button></div><div class="card-b" style="background:#fff;border-radius:0 0 14px 14px"><img src="${IMG}" style="width:100%;display:block" alt="SAQ and Legal landlord agreement process block diagram"></div>`, 'wide');
 }
 function confetti() {
   const c = document.createElement('canvas'); c.className = 'confetti'; document.body.appendChild(c);
@@ -185,7 +183,7 @@ function renderAuth(mode = 'login') {
       <div class="chips">
         <span class="chip">Draft by Legal · 3 wd</span><span class="chip">LL confirmation · 10 wd</span><span class="chip">Vendor signing · 14 wd</span><span class="chip">Handover to Legal · 2 wd</span>
       </div>
-      <div class="flow-preview" id="flowprev" title="Click to enlarge"><img src="/static/img/process-flow.jpg" alt="Process block diagram"></div>
+      <div class="flow-preview" id="flowprev" title="Click to enlarge"><img src="${IMG}" alt="Process block diagram"></div>
       <div class="clock-big">${clockHTML().replace('class="clock"', 'class="clock" style="align-items:flex-start;background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.15);color:#fff;display:inline-flex"')}</div>
     </section>
     <section class="auth-side">
@@ -208,6 +206,7 @@ function renderAuth(mode = 'login') {
           <button class="btn primary" style="padding:12px">${mode === 'login' ? 'Sign in' : 'Create account'}</button>
         </form>
         <p class="small faint" style="margin-top:18px">Techno (vendor) has no login — SAQ tracks vendor work on each ticket.</p>
+        ${window.SAM.backend.mode === 'demo' ? `<div class="banner warn small" style="margin-top:14px">${ic('alert')}<div><b>Demo mode</b> — data stays in this browser until Supabase is connected. Try admin <span class="mono">harshap@hutchison.lk / 1234</span>, or <span class="mono">pumuditha@demo.lk</span>, <span class="mono">yasiru@demo.lk</span> (runner), <span class="mono">legal@demo.lk</span> — password <span class="mono">1234</span>.</div></div>` : ''}
       </div>
     </section>
   </div>`;
@@ -262,6 +261,7 @@ function renderShell() {
         <button class="iconbtn hamb" id="hamb">${ic('menu')}</button>
         <div class="title"><h1>Site Agreement Management</h1><div class="sub">Landlord agreement handling · SAQ ⇄ Legal ⇄ Vendor</div></div>
         <div class="right row" style="gap:10px">
+          ${window.SAM.backend.mode === 'demo' ? '<span class="chip warn" title="Supabase is not connected yet: data is stored only in this browser">Demo mode</span>' : ''}
           ${clockHTML()}
           <div style="position:relative"><button class="iconbtn" id="bell" title="Activity">${ic('bell')}<span class="dot hidden" id="belldot"></span></button><div id="notif"></div></div>
           <button class="iconbtn" id="thm" title="Toggle dark / light"><span class="theme-ic">${ic(curTheme() === 'dark' ? 'sun' : 'moon')}</span></button>
@@ -550,7 +550,7 @@ async function pgTicket(pg, id) {
     const { users } = await api('GET', '/api/admin/users');
     const saq = users.filter(u => u.dept === 'SAQ' && u.active);
     const m = modal(`<div class="card-h"><h3>Reassign ${esc(t.site_id)}</h3></div><form class="card-b stack" id="rf"><div class="field"><label>SAQ officer</label><select class="input" name="h">${saq.map(u => `<option value="${u.id}" ${u.id === t.handler_id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div><div class="field"><label>Reason</label><input class="input" name="note"></div><div class="row"><button type="button" class="btn right" data-close>Cancel</button><button class="btn primary">Reassign</button></div></form>`);
-    $('#rf', m.el).onsubmit = async e => { e.preventDefault(); try { await api('POST', `/api/admin/tickets/${t.id}/reassign`, { handler_id: +e.target.h.value, note: e.target.note.value }); m.close(); route(); } catch (er) { toast(er.message, 'bad'); } };
+    $('#rf', m.el).onsubmit = async e => { e.preventDefault(); try { await api('POST', `/api/admin/tickets/${t.id}/reassign`, { handler_id: e.target.h.value, note: e.target.note.value }); m.close(); route(); } catch (er) { toast(er.message, 'bad'); } };
   };
 }
 function waitingOn(t) {
@@ -587,8 +587,9 @@ async function pgMaster(pg) {
     </tbody></table></div>` : `<div class="empty">${ic('sheet')}<div>No completed agreements yet. Sites are added automatically when a ticket is handed over to Legal.</div></div>`;
   };
   pg.innerHTML = head('Agreement master sheet', `${d.rows.length} completed site agreements. Rows are added automatically when the whole process is complete.`,
-    `<div class="search">${ic('search')}<input class="input" id="q" placeholder="Search…"></div>${d.can_download ? `<a class="btn primary" href="/api/master.xlsx">${ic('down')} Download Excel</a>` : '<span class="chip">Download: SAQ only</span>'}`) + `<div class="card" id="mbox">${draw('')}</div>`;
+    `<div class="search">${ic('search')}<input class="input" id="q" placeholder="Search…"></div>${d.can_download ? `<button class="btn primary" id="dlx">${ic('down')} Download Excel</button>` : '<span class="chip">Download: SAQ only</span>'}`) + `<div class="card" id="mbox">${draw('')}</div>`;
   $('#q').oninput = e => $('#mbox').innerHTML = draw(e.target.value.trim().toUpperCase());
+  if ($('#dlx')) $('#dlx').onclick = () => download(window.SAM.downloadMaster);
 }
 
 // ---------- Process map
@@ -637,7 +638,7 @@ async function pgInsights(pg) {
   if (!isAdmin()) { pg.innerHTML = `<div class="err">Insights are available to the administrator only.</div>`; return; }
   const d = await api('GET', '/api/insights');
   const k = d.kpi;
-  pg.innerHTML = head('Insights', 'Process performance across every ticket — admin only.', `<a class="btn" href="/api/admin/export.xlsx">${ic('down')} Full export (Excel)</a>`) + `
+  pg.innerHTML = head('Insights', 'Process performance across every ticket — admin only.', `<button class="btn" id="dlx">${ic('down')} Full export (Excel)</button>`) + `
   <div class="kpis">
     ${kpi('Total tickets', k.total, 'list', 'info', `${k.legal_flow} Legal-draft · ${k.ll_flow} LL-draft`)}
     ${kpi('Open', k.open, 'clock', 'brand', `${k.overdue} overdue`)}
@@ -662,6 +663,7 @@ async function pgInsights(pg) {
     </div>
   </div>`;
   bindRows(pg);
+  $('#dlx').onclick = () => download(window.SAM.downloadFull);
   const draw = () => {
     S.chartRefs.forEach(c => c.destroy()); S.chartRefs = [];
     if (!window.Chart) return;
@@ -748,6 +750,19 @@ async function boot() {
   S.meta = await api('GET', '/api/meta');
   renderShell();
   if (!location.hash || location.hash === '#/') location.hash = '#/dashboard'; else route();
+  if (!S.subscribed) { S.subscribed = true; window.SAM.backend.subscribe(onRemoteChange); }
+}
+// another user (or tab) changed something: reload data, refresh the page unless the user is typing
+let rcTimer = null;
+function onRemoteChange() {
+  clearTimeout(rcTimer);
+  rcTimer = setTimeout(async () => {
+    if (!S.user) return;
+    try { await window.SAM.refresh(); S.meta = await api('GET', '/api/meta'); } catch (e) { return; }
+    const a = document.activeElement;
+    const typing = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) || $('#modal-root').innerHTML;
+    if (typing) refreshCounts(); else route();
+  }, 400);
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { $$('.theme-ic').forEach(el => el.innerHTML = ic(curTheme() === 'dark' ? 'sun' : 'moon')); S.rerenderCharts && S.rerenderCharts(); });
 boot().catch(() => renderAuth());

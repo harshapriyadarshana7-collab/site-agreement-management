@@ -1,0 +1,51 @@
+name: Build and deploy Site Agreement Management
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site (write Supabase settings from repository secrets, if set)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          mkdir -p _site
+          cp -r index.html assets _site/
+          touch _site/.nojekyll
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
+            cat > _site/assets/config.js <<EOF
+          window.SAM_CONFIG = { SUPABASE_URL: '${SUPABASE_URL}', SUPABASE_ANON_KEY: '${SUPABASE_ANON_KEY}' };
+          EOF
+            echo "Built in LIVE mode (from secrets)"
+          else
+            echo "No Supabase secrets: using assets/config.js as committed"
+          fi
+          # cache-bust the app files on every deploy
+          V=${GITHUB_SHA::7}
+          sed -i "s#\(assets/[a-z-]*\)\.js\"#\1.js?v=$V\"#g; s#assets/app\.css\"#assets/app.css?v=$V\"#" _site/index.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: pages
+        uses: actions/deploy-pages@v4
