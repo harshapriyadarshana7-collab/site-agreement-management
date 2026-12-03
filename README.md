@@ -8,7 +8,10 @@ It is set up the same way as HUTCH BO:
 * The shared database, logins and live updates run on **Supabase** (Postgres, Auth and Realtime).
 * Until Supabase is connected, the app runs in **demo mode**: data is stored only in that browser.
 
-## Go live
+**Live:** https://harshapriyadarshana7-collab.github.io/site-agreement-management/
+(Supabase project `site-agreement-management` in the HUTCH BO organisation, region Mumbai.)
+
+## Go live (how it was set up)
 
 ### 1. Database (Supabase, free tier)
 1. At supabase.com, create a **new project**. Singapore is the closest region to Sri Lanka. All tables are prefixed `sam_`, so an existing project works too.
