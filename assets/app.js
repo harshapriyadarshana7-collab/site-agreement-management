@@ -15,6 +15,8 @@ async function api(method, url, body) {
 }
 function download(fn) { try { fn(); toast('Excel file downloaded', 'ok'); } catch (e) { toast(e.message, 'bad'); } }
 const IMG = 'assets/img/process-flow.jpg';
+const LOGO = 'assets/img/hutch-logo.png';
+const HERO = 'assets/img/hero-handshake.jpg';
 function toast(msg, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind; el.textContent = msg;
@@ -177,13 +179,13 @@ function renderAuth(mode = 'login') {
   $('#app').innerHTML = `
   <div class="auth">
     <section class="auth-hero">
-      <div class="brand"><div class="logo-mark">${ic('building')}</div><div><b style="font-size:15px">SAQ ⇄ Legal</b><div style="font-size:12px;opacity:.75">Landlord agreement desk</div></div></div>
+      <div class="brand"><div class="logo-mark"><img src="${LOGO}" alt="HUTCH"></div><div><b style="font-size:15px">SAQ ⇄ Legal</b><div style="font-size:12px;opacity:.75">Landlord agreement desk</div></div></div>
       <h1>Site Agreement Management</h1>
       <p class="lead">One ticket per site, from management sheet to signed agreement — tracked against working-day TATs that skip weekends and Sri Lankan public holidays.</p>
       <div class="chips">
         <span class="chip">Draft by Legal · 3 wd</span><span class="chip">LL confirmation · 10 wd</span><span class="chip">Vendor signing · 14 wd</span><span class="chip">Handover to Legal · 2 wd</span>
       </div>
-      <div class="flow-preview" id="flowprev" title="Click to enlarge"><img src="${IMG}" alt="Process block diagram"></div>
+      <div class="hero-art"><img src="${HERO}" alt="SAQ and Legal agreeing a site lease beside telecom towers"></div>
       <div class="clock-big">${clockHTML().replace('class="clock"', 'class="clock" style="align-items:flex-start;background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.15);color:#fff;display:inline-flex"')}</div>
     </section>
     <section class="auth-side">
@@ -212,7 +214,6 @@ function renderAuth(mode = 'login') {
   </div>`;
   tickClock();
   $('#thm').onclick = toggleTheme;
-  $('#flowprev').onclick = showFlowImage;
   $$('.auth-tabs button').forEach(b => b.onclick = () => renderAuth(b.dataset.m));
   $('#authf').onsubmit = async e => {
     e.preventDefault();
@@ -249,7 +250,7 @@ function renderShell() {
   $('#app').innerHTML = `
   <div class="shell">
     <aside class="side" id="side">
-      <div class="logo"><div class="logo-mark">${ic('building')}</div><div><b>Site Agreement<br>Management</b><span>SAQ ⇄ Legal</span></div></div>
+      <div class="logo"><div class="logo-mark"><img src="${LOGO}" alt="HUTCH"></div><div><b>Site Agreement<br>Management</b><span>SAQ ⇄ Legal</span></div></div>
       <nav class="nav" id="nav"></nav>
       <div class="side-foot">
         <a class="me" href="#/profile">${avatar(u.name)}<div style="min-width:0"><div style="font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.name)}</div><div class="small muted">${u.dept === 'ADMIN' ? 'Administrator' : u.dept === 'SAQ' ? 'SAQ' + (u.is_runner ? ' · Runner' : '') : 'Legal (read-only + Legal steps)'}</div></div></a>
