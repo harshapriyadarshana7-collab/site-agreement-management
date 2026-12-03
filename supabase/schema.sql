@@ -400,6 +400,25 @@ begin
     execute format('revoke insert, update, delete on public.%I from anon, authenticated', t);
   end loop;
 end $$;
+-- explicit API grants (needed when "Grant API access to new tables automatically" is off)
+grant usage on schema public to anon, authenticated;
+grant select on public.sam_profiles, public.sam_tickets, public.sam_stage_runs, public.sam_events,
+  public.sam_holidays, public.sam_settings, public.sam_stages, public.sam_actions to authenticated;
+grant execute on function
+  public.sam_create_ticket(text, text, text, date, date, date, text),
+  public.sam_ticket_action(bigint, text, date, text),
+  public.sam_add_comment(bigint, text),
+  public.sam_update_profile(text, text, text),
+  public.sam_admin_update_user(uuid, text, boolean, boolean),
+  public.sam_admin_reset_password(uuid, text),
+  public.sam_admin_reassign(bigint, uuid, text),
+  public.sam_admin_add_holiday(date, text),
+  public.sam_admin_delete_holiday(date),
+  public.sam_admin_set_tat(jsonb),
+  public.sam_me(), public.sam_today(), public.sam_is_wd(date), public.sam_add_wd(date, int),
+  public.sam_wd_between(date, date), public.sam_tat(text)
+to authenticated;
+
 -- a signed-in user may always read their own profile (to see "account disabled")
 drop policy if exists sam_read_self on public.sam_profiles;
 create policy sam_read_self on public.sam_profiles for select to authenticated using (id = auth.uid());
