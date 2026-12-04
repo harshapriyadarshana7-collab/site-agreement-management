@@ -59,6 +59,7 @@ const P = {
   alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01"/>',
   cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>',
   board: '<rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="4" height="8" rx="1"/>',
   radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12 19 5"/>',
   doc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
@@ -492,7 +493,7 @@ async function pgTicket(pg, id) {
     <div class="page-head"><div><div class="row" style="gap:8px"><span class="ref">${esc(t.ref)}</span><span class="chip ${t.flow === 'LL' ? 'accent' : 'legal'}">${esc(t.flow_label)}</span>${t.revisions ? `<span class="chip bad">${t.revisions}× LL rejected</span>` : ''}</div>
       <h2 style="margin-top:6px">${esc(t.site_id)} · ${esc(t.site_name)}</h2><p>${t.status === 'COMPLETED' ? `Completed on ${fmtDate(t.completed_on)} in <b>${t.total_age}</b> working days.` : `Open for <b>${t.total_age}</b> working days (${t.calendar_age} calendar days).`}</p></div>
       <div class="right row">${stageChip(t)}</div></div>
-    <div class="card" style="margin-bottom:16px"><div class="card-b"><div class="stepper">${steps}</div></div></div>
+    <div class="card" style="margin-bottom:16px"><div class="card-b"><div class="stepper">${steps}</div>${revertBar(t)}</div></div>
     <div class="grid g-dash">
       <div class="stack">
         ${t.status === 'OPEN' ? `<div class="card"><div class="card-h">${ic('clock', 'width=18')}<h3>Current stage</h3><span class="right">${roleChip(t.stage)}</span></div><div class="card-b">
@@ -512,9 +513,9 @@ async function pgTicket(pg, id) {
             <div class="row wrap" style="margin-top:14px;gap:8px">${t.actions.map(a => `<button type="button" class="btn ${a.style}" data-act="${a.key}" data-note="${a.needs_note ? 1 : 0}">${a.style === 'danger' ? ic('alert') : ic('check')} ${esc(a.label)}</button>`).join('')}</div>
           </form>` : `<div class="banner" style="margin:16px 0 0">${ic('user')}<div>${waitingOn(t)}</div></div>`}
         </div></div>` : `<div class="card"><div class="card-b row" style="gap:16px"><div class="ring" style="--p:100;--c:var(--ok)"><div><div><b>${t.total_age}</b><span>working days</span></div></div></div><div><h3 style="font-size:18px">Agreement completed & handed over to Legal</h3><p class="muted">This site is now in the <a href="#/master">master sheet</a>.</p></div></div></div>`}
-        <div class="card"><div class="card-h">${ic('list', 'width=18')}<h3>Stage history & TAT</h3></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Stage</th><th>Started</th><th>Due</th><th>Ended</th><th>Took</th><th>Result</th><th>By</th></tr></thead><tbody>
+        <div class="card"><div class="card-h">${ic('list', 'width=18')}<h3>Stage history & TAT</h3></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Stage</th><th>Started</th><th>Due</th><th>Ended</th><th>Took</th><th>Result</th><th>By</th><th></th></tr></thead><tbody>
           ${t.runs.map(r => `<tr><td><b class="small">${esc(r.label)}</b></td><td class="small">${fmtDate(r.started_on)}</td><td class="small">${fmtDate(r.due_on)}</td><td class="small">${r.ended_on ? fmtDate(r.ended_on) : '<span class="chip info">in progress</span>'}</td><td><b>${r.live_elapsed ?? '—'}</b><span class="muted small">/${r.tat} wd</span></td>
-          <td>${r.ended_on ? (r.on_time ? '<span class="chip ok">On time</span>' : '<span class="chip bad">Late</span>') : ''} ${/reject/.test(r.outcome || '') ? '<span class="chip bad">Rejected</span>' : ''}</td><td class="small">${esc(r.actor_name || '')}</td></tr>`).join('')}
+          <td>${r.ended_on ? (r.on_time ? '<span class="chip ok">On time</span>' : '<span class="chip bad">Late</span>') : ''} ${/reject/.test(r.outcome || '') ? '<span class="chip bad">Rejected</span>' : ''}</td><td class="small">${esc(r.actor_name || '')}</td><td>${t.revert && t.revert.can && t.revert.run_id === r.id ? `<button class="btn sm" data-revert title="Undo this step">${ic('undo')} Revert</button>` : ''}</td></tr>`).join('')}
         </tbody></table></div></div>
       </div>
       <div class="stack">
@@ -526,7 +527,7 @@ async function pgTicket(pg, id) {
         </div></div>
         <div class="card"><div class="card-h">${ic('bell', 'width=18')}<h3>Activity</h3></div><div class="card-b">
           ${canComment && t.status === 'OPEN' ? `<form id="cmf" class="row" style="margin-bottom:16px"><input class="input" name="note" placeholder="${t.stage.startsWith('VENDOR') ? 'Log a vendor follow-up…' : 'Add a note…'}"><button class="btn sm">Add</button></form>` : ''}
-          <div class="timeline">${t.events.map(e => `<div class="tl ${/reject/i.test(e.label) ? 'bad' : e.kind === 'comment' ? 'note' : e.kind === 'followup' ? 'vendor' : ''}"><div class="h small">${esc(e.label)}</div><div class="m">${esc(e.user_name || 'System')} · ${fmtDT(e.at)}${e.action_date ? ` · dated ${fmtDate(e.action_date)}` : ''}</div>${e.note ? `<div class="note-b">${esc(e.note)}</div>` : ''}</div>`).join('')}</div>
+          <div class="timeline">${t.events.map(e => `<div class="tl ${/reject/i.test(e.label) ? 'bad' : e.kind === 'revert' ? 'revert' : e.kind === 'comment' ? 'note' : e.kind === 'followup' ? 'vendor' : ''}"><div class="h small">${esc(e.label)}</div><div class="m">${esc(e.user_name || 'System')} · ${fmtDT(e.at)}${e.action_date ? ` · dated ${fmtDate(e.action_date)}` : ''}</div>${e.note ? `<div class="note-b">${esc(e.note)}</div>` : ''}</div>`).join('')}</div>
         </div></div>
       </div>
     </div>`;
@@ -541,6 +542,7 @@ async function pgTicket(pg, id) {
       route();
     } catch (er) { $('#aerr').innerHTML = `<div class="err">${esc(er.message)}</div>`; $$('[data-act]', pg).forEach(x => x.disabled = false); }
   });
+  $$('[data-revert]', pg).forEach(b => b.onclick = () => revertDialog(t));
   const cmf = $('#cmf');
   if (cmf) cmf.onsubmit = async e => { e.preventDefault(); try { await api('POST', `/api/tickets/${t.id}/comment`, { note: cmf.note.value }); route(); } catch (er) { toast(er.message, 'bad'); } };
   const rb = $('#reasg');
@@ -549,6 +551,27 @@ async function pgTicket(pg, id) {
     const saq = users.filter(u => u.dept === 'SAQ' && u.active);
     const m = modal(`<div class="card-h"><h3>Reassign ${esc(t.site_id)}</h3></div><form class="card-b stack" id="rf"><div class="field"><label>SAQ officer</label><select class="input" name="h">${saq.map(u => `<option value="${u.id}" ${u.id === t.handler_id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div><div class="field"><label>Reason</label><input class="input" name="note"></div><div class="row"><button type="button" class="btn right" data-close>Cancel</button><button class="btn primary">Reassign</button></div></form>`);
     $('#rf', m.el).onsubmit = async e => { e.preventDefault(); try { await api('POST', `/api/admin/tickets/${t.id}/reassign`, { handler_id: e.target.h.value, note: e.target.note.value }); m.close(); route(); } catch (er) { toast(er.message, 'bad'); } };
+  };
+}
+// "Last step" strip under the roadmap: everyone sees who did it; the doer (or admin) gets a Revert button
+function revertBar(t) {
+  const r = t.revert; if (!r) return '';
+  return `<div class="revert-bar"><span class="muted small">${ic('undo')} Last step: <b>${esc(r.label)}</b> by ${esc(r.actor_name || '—')} · ${fmtDate(r.ended_on)}</span>
+    ${r.can ? `<button class="btn sm right" data-revert>${ic('undo')} Revert to “${esc(r.stage_label)}”</button>` : ''}</div>`;
+}
+function revertDialog(t) {
+  const r = t.revert;
+  const m = modal(`<div class="card-h">${ic('undo', 'width=18')}<h3>Revert last step</h3></div><form class="card-b stack" id="rvf">
+    <div class="small">This undoes <b>${esc(r.label)}</b> (${fmtDate(r.ended_on)}) and sends <b>${esc(t.site_id)}</b> back to
+      <b>${esc(r.stage_label)}</b>, with its original due date. Both the step and the revert stay in the ticket history.</div>
+    <div class="field"><label>Reason (required)</label><textarea class="input" name="note" required placeholder="e.g. Clicked the wrong button — landlord has not confirmed yet"></textarea></div>
+    <div id="rverr"></div>
+    <div class="row"><button type="button" class="btn right" data-close>Cancel</button><button class="btn danger">${ic('undo')} Revert</button></div></form>`);
+  $('#rvf', m.el).onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('button.danger', m.el); btn.disabled = true;
+    try { await api('POST', `/api/tickets/${t.id}/revert`, { note: e.target.note.value }); m.close(); toast(`Reverted — ${t.site_id} is back at “${r.stage_label}”`, 'ok'); route(); }
+    catch (er) { $('#rverr', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; btn.disabled = false; }
   };
 }
 function waitingOn(t) {

@@ -193,6 +193,9 @@ table.tbl{width:100%;border-collapse:collapse}
 .timeline:before{content:"";position:absolute;left:7px;top:4px;bottom:4px;width:2px;background:var(--line)}
 .tl{position:relative;padding:0 0 16px}
 .tl:before{content:"";position:absolute;left:-20px;top:4px;width:12px;height:12px;border-radius:50%;background:var(--panel);border:2px solid var(--brand)}
+.revert-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)}
+.revert-bar svg,.btn svg{width:15px;height:15px;vertical-align:-3px}
+.tl.revert:before{border-color:var(--warn)}
 .tl.bad:before{border-color:var(--bad)} .tl.note:before{border-color:var(--accent)} .tl.vendor:before{border-color:var(--vendor)}
 .tl .h{font-weight:600}
 .tl .m{font-size:12px;color:var(--muted)}

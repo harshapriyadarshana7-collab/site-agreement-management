@@ -307,6 +307,38 @@ begin
           case when v_vendor then 'Vendor follow-up' else 'Note' end, left(p_note, 2000));
 end $$;
 
+-- Undo the most recent step (accidental clicks). Only the person who did that step, or the admin.
+-- The ticket goes back to that step and its handler, with the original start/due dates; history keeps both entries.
+create or replace function public.sam_revert_last(p_id bigint, p_note text) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare u public.sam_profiles := public.sam_me(); t public.sam_tickets; r public.sam_stage_runs; v_label text;
+begin
+  if u.id is null then raise exception 'SAM: Please sign in.'; end if;
+  if trim(coalesce(p_note,'')) = '' then raise exception 'SAM: Please give a reason for the revert.'; end if;
+  select * into t from public.sam_tickets where id = p_id for update;
+  if t.id is null then raise exception 'SAM: Ticket not found.'; end if;
+  select * into r from public.sam_stage_runs
+   where ticket_id = t.id and ended_on is not null and outcome is not null and stage <> 'MGMT_SHEET'
+   order by id desc limit 1;
+  if r.id is null then raise exception 'SAM: There is no completed step to revert.'; end if;
+  if not (u.dept = 'ADMIN' or r.actor_id = u.id) then
+    raise exception 'SAM: Only the person who completed the last step (or the admin) can revert it.'; end if;
+  select label into v_label from public.sam_actions where stage = r.stage and action = r.outcome;
+  if r.outcome = 'submit_draft' and t.stage = 'LL_CONFIRM' then v_label := 'Revised draft submitted'; end if;
+
+  delete from public.sam_stage_runs where ticket_id = t.id and ended_on is null;
+  update public.sam_stage_runs set ended_on = null, elapsed = null, on_time = null, actor_id = null, outcome = null where id = r.id;
+  update public.sam_tickets set stage = r.stage, status = 'OPEN', completed_on = null,
+    handler_id = case when r.outcome = 'claim' then null else handler_id end,
+    revisions  = case when r.outcome in ('ll_reject','ll_reject2') then greatest(revisions - 1, 0) else revisions end,
+    sign_route = case when r.outcome in ('to_vendor','direct') then null else sign_route end,
+    vendor     = case when r.outcome = 'to_vendor' then null else vendor end
+  where id = t.id;
+  insert into public.sam_events(ticket_id, user_id, kind, stage, label, note, action_date)
+  values (t.id, u.id, 'revert', r.stage, 'Reverted: ' || coalesce(v_label, r.outcome), left(p_note, 2000), public.sam_today());
+  return t.id;
+end $$;
+
 -- users may change only their OWN details
 create or replace function public.sam_update_profile(p_name text, p_phone text, p_designation text) returns void
 language plpgsql security definer set search_path = public as $$
@@ -408,6 +440,7 @@ grant execute on function
   public.sam_create_ticket(text, text, text, date, date, date, text),
   public.sam_ticket_action(bigint, text, date, text),
   public.sam_add_comment(bigint, text),
+  public.sam_revert_last(bigint, text),
   public.sam_update_profile(text, text, text),
   public.sam_admin_update_user(uuid, text, boolean, boolean),
   public.sam_admin_reset_password(uuid, text),

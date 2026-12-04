@@ -109,6 +109,16 @@ window.SAM = window.SAM || {};
       }));
       d.events = db().events.filter(e => e.ticket_id === t.id).sort((a, b) => b.id - a.id).map(e => Object.assign({}, e, { user_name: userName(e.user_id) }));
       d.actions = t.status === 'OPEN' && canAct(M.me, t, t.stage) ? (ACTIONS[t.stage] || []).map(a => ({ key: a[0], label: a[1], next: a[2], style: a[3], needs_note: a[4] })) : [];
+      // the most recent completed step, which its doer (or the admin) may revert
+      const last = runsOf(t.id).filter(r => r.ended_on && r.outcome && r.stage !== 'MGMT_SHEET').pop();
+      if (last) {
+        const act = (ACTIONS[last.stage] || []).find(a => a[0] === last.outcome);
+        d.revert = {
+          run_id: last.id, stage: last.stage, stage_label: STAGES[last.stage].label, ended_on: last.ended_on,
+          label: last.outcome === 'submit_draft' && t.stage === 'LL_CONFIRM' ? 'Revised draft submitted' : (act ? act[1] : last.outcome),
+          actor_name: userName(last.actor_id), can: !!M.me && (isAdmin(M.me) || last.actor_id === M.me.id),
+        };
+      }
       d.stage_hint = STAGES[t.stage].hint;
       d.path = PATHS[t.flow];
     }
@@ -273,6 +283,13 @@ window.SAM = window.SAM || {};
       case R === 'POST tickets/:id/action': {
         need();
         await B.call('ticket_action', { id: +p[1], action: body.action, date: body.date || todayISO(), note: String(body.note || '').trim().slice(0, 2000) });
+        await M.refresh();
+        return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
+      }
+      case R === 'POST tickets/:id/revert': {
+        need();
+        const note = String(body.note || '').trim(); if (!note) err('Please give a reason for the revert.');
+        await B.call('revert_last', { id: +p[1], note: note.slice(0, 2000) });
         await M.refresh();
         return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
       }

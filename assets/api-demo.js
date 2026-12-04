@@ -93,6 +93,24 @@ window.SAM = window.SAM || {};
       ev(t.id, 'action', label, a.note, from, d);
       return t.id;
     },
+    revert_last(a) {
+      const u = me(), t = S.tickets.find(x => x.id === a.id); if (!t) fail('Ticket not found.');
+      if (!String(a.note || '').trim()) fail('Please give a reason for the revert.');
+      const r = S.runs.filter(x => x.ticket_id === t.id && x.ended_on && x.outcome && x.stage !== 'MGMT_SHEET').sort((x, y) => y.id - x.id)[0];
+      if (!r) fail('There is no completed step to revert.');
+      if (!(u.dept === 'ADMIN' || r.actor_id === u.id)) fail('Only the person who completed the last step (or the admin) can revert it.');
+      const act = (M.ACTIONS[r.stage] || []).find(x => x[0] === r.outcome);
+      const label = r.outcome === 'submit_draft' && t.stage === 'LL_CONFIRM' ? 'Revised draft submitted' : (act ? act[1] : r.outcome);
+      S.runs = S.runs.filter(x => !(x.ticket_id === t.id && !x.ended_on));
+      Object.assign(r, { ended_on: null, elapsed: null, on_time: null, actor_id: null, outcome: null });
+      const o = act ? act[0] : '';
+      Object.assign(t, { stage: r.stage, status: 'OPEN', completed_on: null });
+      if (o === 'claim') t.handler_id = null;
+      if (o === 'll_reject' || o === 'll_reject2') t.revisions = Math.max(0, t.revisions - 1);
+      if (o === 'to_vendor' || o === 'direct') { t.sign_route = null; if (o === 'to_vendor') t.vendor = null; }
+      ev(t.id, 'revert', 'Reverted: ' + label, String(a.note).slice(0, 2000), r.stage, M.todayISO());
+      return t.id;
+    },
     add_comment(a) {
       const u = me(), t = S.tickets.find(x => x.id === a.id); if (!t) fail('Ticket not found.');
       if (!(u.dept === 'ADMIN' || u.dept === 'SAQ' || M.canAct(u, t, t.stage))) fail('Legal has read-only access on this step.');

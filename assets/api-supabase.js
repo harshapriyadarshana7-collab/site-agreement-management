@@ -21,6 +21,7 @@ window.SAM = window.SAM || {};
     create_ticket: a => ['sam_create_ticket', { p_flow: a.flow, p_site_id: a.site_id, p_site_name: a.site_name, p_agr_start: a.agr_start, p_agr_end: a.agr_end, p_received_on: a.received_on, p_remarks: a.remarks }],
     ticket_action: a => ['sam_ticket_action', { p_id: a.id, p_action: a.action, p_date: a.date, p_note: a.note || '' }],
     add_comment: a => ['sam_add_comment', { p_id: a.id, p_note: a.note }],
+    revert_last: a => ['sam_revert_last', { p_id: a.id, p_note: a.note }],
     update_profile: a => ['sam_update_profile', { p_name: a.name, p_phone: a.phone, p_designation: a.designation }],
     admin_update_user: a => ['sam_admin_update_user', { p_id: a.id, p_dept: a.dept, p_is_runner: a.is_runner, p_active: a.active }],
     admin_reset_password: a => ['sam_admin_reset_password', { p_id: a.id, p_password: a.password }],
