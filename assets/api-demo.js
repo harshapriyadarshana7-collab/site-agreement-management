@@ -41,7 +41,29 @@ window.SAM = window.SAM || {};
     return s;
   }
   let S;
-  const load = () => { try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; } if (!S) { S = fresh(); save(); } };
+  const load = () => {
+    try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
+    if (!S) { S = fresh(); save(); }
+    S.master = S.master || []; S.seq.m = S.seq.m || 0;
+  };
+  // quarter label as in the master workbook: 2023 and earlier -> "≤23-Qn", later -> "YY-Qn"
+  const quarter = d => { if (!d) return null; const y = +d.slice(0, 4), q = Math.floor((+d.slice(5, 7) - 1) / 3) + 1; return y <= 2023 ? `≤23-Q${q}` : `${String(y % 100).padStart(2, '0')}-Q${q}`; };
+  const nextAgreementId = () => 'AG-' + String(S.master.reduce((m, r) => { const x = /^AG-(\d+)$/.exec(r.agreement_id || ''); return x ? Math.max(m, +x[1]) : m; }, 0) + 1).padStart(4, '0');
+  function masterApply(t) {   // write a completed ticket's new agreement into the site's Main row
+    const m = S.master.find(r => r.site_id === t.site_id && r.category === 'Main');
+    if (m) {
+      t.master_id = m.id; t.master_prev = JSON.parse(JSON.stringify(m));
+      Object.assign(m, { agr_start: t.agr_start, agr_end: t.agr_end, start_quarter: quarter(t.agr_start), end_quarter: quarter(t.agr_end),
+        agreement_id: m.agreement_id || nextAgreementId(), site_name: m.site_name || t.site_name, source: 'process', last_ref: t.ref, updated_by: sess.get(), updated_at: now() });
+    } else {
+      const si = t.site_info || {};
+      const row = { id: ++S.seq.m, agreement_id: nextAgreementId(), site_id: t.site_id, site_name: t.site_name, party: si.party || null, land_owner: si.land_owner || null,
+        site_address: si.site_address || null, site_status: si.site_status || 'On Air', category: 'Main', agr_start: t.agr_start, agr_end: t.agr_end,
+        start_quarter: quarter(t.agr_start), end_quarter: quarter(t.agr_end), type: si.type || null, source: 'process', last_ref: t.ref, updated_by: sess.get(), updated_at: now() };
+      S.master.push(row); t.master_id = row.id; t.master_prev = null;
+    }
+  }
+  const PRE = ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'OC_PROCEED', 'OC_COLLECT_DOC', 'OC_NEGOTIATE', 'PRE_DATASHEET'];
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} try { bc && bc.postMessage('changed'); } catch (e) {} };
   const sess = { get: () => { try { return localStorage.getItem(SKEY); } catch (e) { return null; } }, set: v => { try { v ? localStorage.setItem(SKEY, v) : localStorage.removeItem(SKEY); } catch (e) {} } };
   let bc = null; try { bc = new BroadcastChannel('sam-demo'); } catch (e) {}
@@ -60,12 +82,39 @@ window.SAM = window.SAM || {};
     return `SAM-${y}-${String(max + 1).padStart(4, '0')}`;
   };
   const CALLS = {
+    master_import(a) {
+      if (me().dept !== 'ADMIN') fail('Admin only.');
+      if (a.replace) S.master = [];
+      let n = 0;
+      const ids = new Set(S.master.filter(r => r.agreement_id).map(r => r.agreement_id)), mains = new Set(S.master.filter(r => r.category === 'Main').map(r => r.site_id));
+      a.rows.forEach(x => {
+        const site = String(x.site_id || '').trim().toUpperCase(); if (!site) return;
+        const cat = x.category === 'Sub' ? 'Sub' : 'Main', ag = String(x.agreement_id || '').trim() || null;
+        if ((ag && ids.has(ag)) || (cat === 'Main' && mains.has(site))) return;
+        if (ag) ids.add(ag); if (cat === 'Main') mains.add(site);
+        S.master.push({ id: ++S.seq.m, agreement_id: ag, site_id: site, site_name: x.site_name || null, party: x.party || null, land_owner: x.land_owner || null,
+          site_address: x.site_address || null, site_status: x.site_status || null, category: cat, agr_start: x.agr_start || null, agr_end: x.agr_end || null,
+          start_quarter: x.start_quarter || quarter(x.agr_start), end_quarter: x.end_quarter || quarter(x.agr_end), type: x.type || null,
+          source: 'import', last_ref: null, updated_by: sess.get(), updated_at: now() });
+        n++;
+      });
+      return n;
+    },
+    set_new_dates(a) {
+      const u = me(), t = S.tickets.find(x => x.id === a.id);
+      if (!t || t.status !== 'OPEN') fail('Only open tickets can be updated.');
+      if (!(u.dept === 'ADMIN' || (u.dept === 'SAQ' && (t.handler_id === u.id || (!t.handler_id && t.created_by === u.id))))) fail('Only the SAQ officer handling this ticket can set the new agreement dates.');
+      if (PRE.includes(t.stage)) fail('Enter the new agreement dates at the datasheet step.');
+      if (!M.validDate(a.agr_start) || !M.validDate(a.agr_end) || a.agr_end <= a.agr_start) fail('Enter a valid new agreement start and end date.');
+      Object.assign(t, { agr_start: a.agr_start, agr_end: a.agr_end });
+      ev(t.id, 'comment', `New agreement dates: ${a.agr_start} to ${a.agr_end}`, '', t.stage);
+    },
     create_case(a) {   // Agreement Renewal / Ownership Change - the SAQ officer who opens it handles it to the end
       const u = me(); if (!['SAQ', 'ADMIN'].includes(u.dept)) fail('Only SAQ officers can open renewal or ownership-change cases.');
       if (S.tickets.some(t => t.site_id === a.site_id && t.status === 'OPEN')) fail(`Site ${a.site_id} already has an open ticket.`);
       const today = M.todayISO(), first = a.type === 'RENEWAL' ? 'RN_CONTACT_LL' : 'OC_PROCEED';
       const t = { id: ++S.seq.t, ref: nextRef(), pre_type: a.type, monthly_rent: null, datasheet_on: null, flow: null, site_id: a.site_id, site_name: a.site_name,
-        agr_start: null, agr_end: null, received_on: a.opened_on, remarks: a.remarks, created_by: u.id, handler_id: u.id, stage: first,
+        agr_start: null, agr_end: null, received_on: a.opened_on, remarks: a.remarks, created_by: u.id, handler_id: u.id, stage: first, site_info: a.site_info || null,
         sign_route: null, vendor: null, revisions: 0, status: 'OPEN', created_at: now(), completed_on: null };
       S.tickets.push(t);
       openRun(t.id, first, a.opened_on, u.id);
@@ -94,7 +143,7 @@ window.SAM = window.SAM || {};
       if (S.tickets.some(t => t.site_id === a.site_id && t.status === 'OPEN')) fail(`Site ${a.site_id} already has an open ticket.`);
       const today = M.todayISO();
       const first = a.flow === 'LEGAL' ? 'LEGAL_DRAFT' : 'LL_DRAFT_TO_LEGAL', handler = a.flow === 'LEGAL' ? null : u.id;
-      const t = { id: ++S.seq.t, ref: nextRef(), pre_type: null, monthly_rent: null, datasheet_on: null, flow: a.flow, site_id: a.site_id, site_name: a.site_name, agr_start: a.agr_start, agr_end: a.agr_end,
+      const t = { id: ++S.seq.t, ref: nextRef(), pre_type: null, monthly_rent: null, datasheet_on: null, site_info: a.site_info || null, flow: a.flow, site_id: a.site_id, site_name: a.site_name, agr_start: a.agr_start || null, agr_end: a.agr_end || null,
         received_on: a.received_on, remarks: a.remarks, created_by: u.id, handler_id: handler, stage: first, sign_route: null, vendor: null, revisions: 0, status: 'OPEN', created_at: now(), completed_on: null };
       S.tickets.push(t);
       const el = M.wdBetween(a.received_on, today);
@@ -110,6 +159,7 @@ window.SAM = window.SAM || {};
       if (!M.canAct(u, t, t.stage)) fail({ LEGAL: 'Only the Legal team can complete this step.', HANDLER: 'Only the SAQ officer handling this ticket can complete this step.', RUNNER: 'Only the document runner (Yasiru) can complete this step.', SAQ_ANY: 'Only SAQ team members can complete this step.' }[M.STAGES[t.stage].role] || 'Not allowed.');
       let [, label, nxt, , needsNote] = act;
       if (needsNote && !a.note) fail('Please enter the reason / remarks.');
+      if (nxt === 'COMPLETED' && (!t.agr_start || !t.agr_end)) fail('Enter the new agreement start and end dates before completing.');
       if (a.action === 'submit_draft' && t.handler_id) { nxt = 'LL_CONFIRM'; label = t.revisions > 0 ? 'Revised draft submitted - back to handling officer' : 'Draft submitted - to handling officer'; }
       const today = M.todayISO(), d = a.date || today;
       if (!M.validDate(d)) fail('Invalid date.');
@@ -123,8 +173,8 @@ window.SAM = window.SAM || {};
       if (a.action === 'direct') t.sign_route = 'DIRECT';
       if (run) Object.assign(run, { ended_on: d, elapsed: M.wdBetween(run.started_on, d), on_time: d <= run.due_on, actor_id: u.id, outcome: a.action });
       t.stage = nxt;
-      if (nxt === 'COMPLETED') { t.status = 'COMPLETED'; t.completed_on = d; } else openRun(t.id, nxt, d, ownerFor(t.handler_id, nxt));
-      ev(t.id, 'action', label, a.note, from, d);
+      if (nxt === 'COMPLETED') { t.status = 'COMPLETED'; t.completed_on = d; masterApply(t); } else openRun(t.id, nxt, d, ownerFor(t.handler_id, nxt));
+      ev(t.id, 'action', label + (nxt === 'COMPLETED' ? ' (master data updated)' : ''), a.note, from, d);
       return t.id;
     },
     revert_last(a) {
@@ -135,6 +185,11 @@ window.SAM = window.SAM || {};
       if (!(u.dept === 'ADMIN' || r.actor_id === u.id)) fail('Only the person who completed the last step (or the admin) can revert it.');
       const act = (M.ACTIONS[r.stage] || []).find(x => x[0] === r.outcome);
       const label = act ? act[1] : r.outcome;
+      if (t.status === 'COMPLETED' && t.master_id) {   // completion wrote the master: put it back
+        const i = S.master.findIndex(x => x.id === t.master_id);
+        if (i >= 0) { if (t.master_prev) S.master[i] = t.master_prev; else S.master.splice(i, 1); }
+        t.master_id = null; t.master_prev = null;
+      }
       S.runs = S.runs.filter(x => !(x.ticket_id === t.id && !x.ended_on));
       Object.assign(r, { ended_on: null, elapsed: null, on_time: null, actor_id: null, outcome: null });
       const o = act ? act[0] : '';
@@ -194,7 +249,8 @@ window.SAM = window.SAM || {};
     },
     async logout() { sess.set(null); },
     async changePassword(email, cur, pw) { load(); const u = me(); if (S.pw[u.id] !== cur) fail('Current password is incorrect.'); S.pw[u.id] = pw; save(); },
-    async fetchAll() { load(); const c = clone(S); delete c.pw; delete c.seq; return c; },
+    async fetchAll() { load(); const c = clone(Object.assign({}, S, { master: undefined })); delete c.pw; delete c.seq; delete c.master; return c; },
+    async fetchMaster() { load(); return clone(S.master); },
     async call(name, args) { load(); const r = withStore(() => CALLS[name](args || {})); save(); return r; },
     subscribe(fn) { if (bc) bc.onmessage = () => fn(); window.addEventListener('storage', e => { if (e.key === KEY) fn(); }); },
     reset() { try { localStorage.removeItem(KEY); } catch (e) {} sess.set(null); },

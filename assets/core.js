@@ -157,6 +157,11 @@ window.SAM = window.SAM || {};
           actor_name: userName(last.actor_id), can: !!M.me && (isAdmin(M.me) || last.actor_id === M.me.id),
         };
       }
+      // the site's existing master data (current agreement) and whether this user may set the new agreement dates
+      const ml = siteLookup(t.site_id);
+      d.master_main = ml.main; d.master_subs = ml.subs;
+      d.can_set_dates = t.status === 'OPEN' && !PRE_STAGES.includes(t.stage) && !!M.me &&
+        (isAdmin(M.me) || (M.me.dept === 'SAQ' && (t.handler_id === M.me.id || (!t.handler_id && t.created_by === M.me.id))));
       d.stage_hint = STAGES[t.stage].hint;
       d.path = pathFor(t);
     }
@@ -184,39 +189,32 @@ window.SAM = window.SAM || {};
     });
   }
 
-  function masterRows() {
-    return db().tickets.filter(t => t.status === 'COMPLETED').sort((a, b) => (b.completed_on || '').localeCompare(a.completed_on || '')).map(t => {
-      const rmap = {}; runsOf(t.id).forEach(r => { rmap[r.stage] = r.ended_on; });
-      return {
-        id: t.id, ref: t.ref, site_id: t.site_id, site_name: t.site_name, flow: FLOWS[t.flow], agr_start: t.agr_start, agr_end: t.agr_end,
-        case_type: CASES[t.pre_type || 'NEW'], monthly_rent: t.monthly_rent == null ? '' : +t.monthly_rent, datasheet_on: t.datasheet_on || '',
-        received_on: t.received_on, draft_on: rmap.LEGAL_DRAFT || rmap.LEGAL_REVIEW || null,
-        sign_route: t.sign_route === 'VENDOR' ? 'Vendor (Techno)' : t.sign_route === 'DIRECT' ? 'Direct with LL' : '',
-        handler: userName(t.handler_id), requested_by: userName(t.created_by), revisions: t.revisions,
-        completed_on: t.completed_on, working_days: wdBetween(t.received_on, t.completed_on),
-      };
-    });
-  }
-
   // ------------------------------------------------------------------ Excel (SheetJS)
   function saveXlsx(sheets, name) {
     if (!window.XLSX) throw new Error('Excel library did not load. Check your internet connection.');
     const wb = XLSX.utils.book_new();
     sheets.forEach(([title, rows, widths]) => {
-      const ws = XLSX.utils.aoa_to_sheet(rows);
+      const ws = XLSX.utils.aoa_to_sheet(rows, { cellDates: true, dateNF: 'dd-mmm-yyyy' });
       if (widths) ws['!cols'] = widths.map(w => ({ wch: w }));
       XLSX.utils.book_append_sheet(wb, ws, title);
     });
     XLSX.writeFile(wb, name);
   }
+  // Export the master in the same layout as "Master data (Agreement list).xlsx": sheets Main + Sub,
+  // row 1 = count, row 2 = the original headers, dates as Excel dates. Re-importable as-is.
   M.downloadMaster = function () {
     if (!isSAQ(M.me)) throw new Error('Only SAQ team members can download the master sheet.');
-    const head = ['Ticket Ref', 'Site ID', 'Site Name', 'Case Type', 'Process', 'Agreement Start', 'Agreement End', 'Monthly Rent',
-      'Case Opened / Sheet Received', 'Datasheet Date', 'Draft / Review Date', 'Signing Route', 'SAQ Handler', 'Requested By', 'LL Rejections', 'Completed On', 'Total Working Days'];
-    const rows = masterRows().map(r => [r.ref, r.site_id, r.site_name, r.case_type, r.flow, r.agr_start, r.agr_end, r.monthly_rent, r.received_on, r.datasheet_on,
-      r.draft_on || '', r.sign_route, r.handler || '', r.requested_by || '', r.revisions, r.completed_on, r.working_days]);
-    saveXlsx([['Agreement Master', [['Site Agreement Management - Agreement Master Sheet'], [`Generated ${todayISO()} (Asia/Colombo) by ${M.me.name}`], [], head, ...rows],
-      [16, 12, 28, 18, 24, 15, 15, 13, 18, 14, 16, 18, 22, 22, 12, 15, 14]]], `Agreement_Master_${todayISO()}.xlsx`);
+    const dt = s => s ? new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) : null;
+    const sortRows = rs => rs.slice().sort((a, b) => String(a.site_id).localeCompare(String(b.site_id)) || String(a.agreement_id || '').localeCompare(String(b.agreement_id || '')));
+    const main = sortRows(M.master.filter(r => r.category === 'Main')), sub = sortRows(M.master.filter(r => r.category === 'Sub'));
+    const mainHead = ['Agreement ID', 'Site ID', 'Site Name', 'Tower Owner', 'Land Owner', 'Site Address', 'Site Status', 'Category', 'Agreement Start Date', 'Agreement End Date', 'Start Quarter', 'End Quarter', 'Type'];
+    const subHead = ['Agreement ID', 'Site ID', 'Site Name', 'Other Party', 'Land Owner', 'Site Address', 'Site Status', 'Category', 'Agreement Start Date', 'Agreement End Date', 'Start Quarter', 'End Quarter'];
+    const row = (r, withType) => { const a = [r.agreement_id, r.site_id, r.site_name, r.party, r.land_owner, r.site_address, r.site_status, r.category, dt(r.agr_start), dt(r.agr_end), r.start_quarter || quarter(r.agr_start), r.end_quarter || quarter(r.agr_end)]; if (withType) a.push(r.type); return a.map(v => v == null ? '' : v); };
+    const w = [13, 10, 26, 13, 16, 42, 13, 10, 14, 14, 11, 11, 10];
+    saveXlsx([
+      ['Main', [[null, null, main.length], mainHead, ...main.map(r => row(r, true))], w],
+      ['Sub', [[null, null, sub.length], subHead, ...sub.map(r => row(r, false))], w.slice(0, 12)],
+    ], `Master data (Agreement list) ${todayISO()}.xlsx`);
   };
   M.downloadFull = function () {
     if (!isAdmin(M.me)) throw new Error('Admin only.');
@@ -226,6 +224,90 @@ window.SAM = window.SAM || {};
       ['Tickets', [['Ref', 'Case Type', 'Process', 'Site ID', 'Site Name', 'Agr Start', 'Agr End', 'Monthly Rent', 'Opened / Received', 'Datasheet Date', 'Stage', 'Status', 'Handler', 'Requested By', 'LL Rejections', 'Working-day age', 'Completed On'], ...t], Array(17).fill(18)],
       ['Stage Log', [['Ref', 'Stage', 'Started', 'Due', 'TAT (wd)', 'Ended', 'Elapsed (wd)', 'On time', 'Done by', 'Outcome'], ...r], Array(10).fill(18)],
     ], `SAM_Full_Export_${todayISO()}.xlsx`);
+  };
+
+  // ------------------------------------------------------------------ master data (Agreement list): Main + Sub rows
+  M.master = []; let MI = { main: new Map(), subs: new Map(), names: new Map() };
+  M.loadMaster = async function () {
+    M.master = await M.backend.fetchMaster();
+    MI = { main: new Map(), subs: new Map(), names: new Map() };
+    M.master.forEach(r => {
+      if (r.category === 'Main') {
+        MI.main.set(r.site_id, r);
+        const k = String(r.site_name || '').trim().toLowerCase();
+        if (k) { if (!MI.names.has(k)) MI.names.set(k, []); MI.names.get(k).push(r); }
+      } else { if (!MI.subs.has(r.site_id)) MI.subs.set(r.site_id, []); MI.subs.get(r.site_id).push(r); }
+    });
+  };
+  const quarter = d => { if (!d) return ''; const y = +d.slice(0, 4), q = Math.floor((+d.slice(5, 7) - 1) / 3) + 1; return y <= 2023 ? `≤23-Q${q}` : `${String(y % 100).padStart(2, '0')}-Q${q}`; };
+  // details for a site that is not in the master yet (written to the master when the ticket completes)
+  function siteInfo(siteId, body) {
+    if (MI.main.has(siteId)) return null;
+    const s = v => String(v || '').trim().slice(0, 300);
+    const o = { party: s(body.party), land_owner: s(body.land_owner), site_address: s(body.site_address), site_status: s(body.site_status), type: s(body.type) };
+    return Object.values(o).some(Boolean) ? o : null;
+  }
+  function siteLookup(id, name) {
+    if (id) { const k = String(id).trim().toUpperCase(); const main = MI.main.get(k); return { main: main || null, subs: MI.subs.get(k) || [], matches: main ? [main] : [] }; }
+    const matches = MI.names.get(String(name || '').trim().toLowerCase()) || [];
+    return { main: matches.length === 1 ? matches[0] : null, subs: matches.length === 1 ? (MI.subs.get(matches[0].site_id) || []) : [], matches };
+  }
+  function siteSuggest(q, field) {
+    q = String(q || '').trim().toLowerCase(); if (q.length < 2) return [];
+    const out = [];
+    for (const r of MI.main.values()) {
+      const v = String(field === 'name' ? r.site_name : r.site_id).toLowerCase();
+      if (v.startsWith(q)) out.push(r); if (out.length >= 25) break;
+    }
+    return out.map(r => ({ site_id: r.site_id, site_name: r.site_name }));
+  }
+  // workbook -> rows. Finds the header row ("Agreement ID") on each sheet; "Tower Owner" / "Other Party" -> party.
+  const HEAD = { 'agreement id': 'agreement_id', 'site id': 'site_id', 'site name': 'site_name', 'tower owner': 'party', 'other party': 'party',
+    'land owner': 'land_owner', 'site address': 'site_address', 'site status': 'site_status', 'category': 'category',
+    'agreement start date': 'agr_start', 'agreement end date': 'agr_end', 'start quarter': 'start_quarter', 'end quarter': 'end_quarter', 'type': 'type' };
+  const toISO = v => {
+    if (v == null || v === '') return null;
+    if (v instanceof Date && !isNaN(v)) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+    if (typeof v === 'number') { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : null; }
+    const s = String(v).trim(); if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
+  };
+  M.parseMasterWorkbook = function (buf) {
+    if (!window.XLSX) throw new Error('Excel library did not load. Check your internet connection.');
+    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    const rows = [], sheets = [];
+    let skipped = 0;
+    wb.SheetNames.forEach(name => {
+      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null });
+      const hi = aoa.findIndex((r, i) => i < 10 && r.some(c => String(c || '').trim().toLowerCase() === 'agreement id'));
+      if (hi < 0) return;
+      const cols = aoa[hi].map(h => HEAD[String(h || '').trim().toLowerCase()] || null);
+      let n = 0;
+      aoa.slice(hi + 1).forEach(r => {
+        const o = {}; cols.forEach((k, i) => { if (k) o[k] = r[i]; });
+        const site = String(o.site_id || '').trim();
+        if (!site) { if (r.some(c => c != null && String(c).trim() !== '')) skipped++; return; }
+        const cat = String(o.category || '').trim() || (/sub/i.test(name) ? 'Sub' : 'Main');
+        const s = v => (v == null || String(v).trim() === '' ? null : String(v).trim());
+        rows.push({ agreement_id: s(o.agreement_id), site_id: site.toUpperCase(), site_name: s(o.site_name), party: s(o.party), land_owner: s(o.land_owner),
+          site_address: s(o.site_address), site_status: s(o.site_status), category: /^sub$/i.test(cat) ? 'Sub' : 'Main',
+          agr_start: toISO(o.agr_start), agr_end: toISO(o.agr_end), start_quarter: s(o.start_quarter), end_quarter: s(o.end_quarter), type: s(o.type) });
+        n++;
+      });
+      sheets.push({ name, rows: n });
+    });
+    if (!rows.length) throw new Error('No rows found. The sheet needs a header row with "Agreement ID", "Site ID", "Site Name"…');
+    return { rows, sheets, skipped, main: rows.filter(r => r.category === 'Main').length, sub: rows.filter(r => r.category === 'Sub').length };
+  };
+  M.importMaster = async function (rows, onProgress) {
+    if (!isAdmin(M.me)) throw new Error('Only the administrator can import the master data.');
+    let done = 0, inserted = 0;
+    for (let i = 0; i < rows.length; i += 500) {
+      inserted += +(await M.backend.call('master_import', { rows: rows.slice(i, i + 500), replace: i === 0 })) || 0;
+      done = Math.min(rows.length, i + 500); if (onProgress) onProgress(done, rows.length);
+    }
+    await M.loadMaster();
+    return { inserted, total: rows.length };
   };
 
   // ------------------------------------------------------------------ data refresh
@@ -250,14 +332,14 @@ window.SAM = window.SAM || {};
 
     switch (true) {
       case R === 'GET me':
-        if (!M.me) { M.me = await B.session(); if (M.me) await M.refresh(); }
+        if (!M.me) { M.me = await B.session(); if (M.me) await Promise.all([M.refresh(), M.loadMaster()]); }
         if (M.me && !M.me.active) { await B.logout(); M.me = null; }
         return { user: pub(M.me) };
       case R === 'POST login': {
         const email = String(body.email || '').trim().toLowerCase();
         M.me = await B.login(email, body.password || '');
         if (!M.me.active) { await B.logout(); M.me = null; err('This account is disabled. Contact the administrator.'); }
-        await M.refresh();
+        await Promise.all([M.refresh(), M.loadMaster()]);
         return { user: pub(M.me) };
       }
       case R === 'POST signup': {
@@ -267,7 +349,7 @@ window.SAM = window.SAM || {};
         if (!['SAQ', 'LEGAL'].includes(dept)) err('Select your department (SAQ or Legal).');
         if (String(body.password || '').length < 4) err('Password must be at least 4 characters.');
         M.me = await B.signup({ name, email, dept, password: body.password });
-        await M.refresh();
+        await Promise.all([M.refresh(), M.loadMaster()]);
         return { user: pub(M.me) };
       }
       case R === 'POST logout': await B.logout(); M.me = null; return { ok: true };
@@ -308,10 +390,11 @@ window.SAM = window.SAM || {};
           flow: String(body.flow || '').toUpperCase(), site_id: String(body.site_id || '').trim().toUpperCase(), site_name: String(body.site_name || '').trim(),
           agr_start: body.agr_start, agr_end: body.agr_end, received_on: body.received_on || todayISO(), remarks: String(body.remarks || '').trim().slice(0, 1000),
         };
+        f.agr_start = f.agr_start || null; f.agr_end = f.agr_end || null; f.site_info = siteInfo(f.site_id, body);
         if (!FLOWS[f.flow]) err('Select the request type.');
         if (!f.site_id || !f.site_name) err('Site ID and Site Name are required.');
-        if (!validDate(f.agr_start) || !validDate(f.agr_end)) err('Agreement start and end dates are required.');
-        if (f.agr_end <= f.agr_start) err('Agreement end date must be after the start date.');
+        if (!!f.agr_start !== !!f.agr_end) err('Enter both new agreement dates, or leave both empty and add them later.');
+        if (f.agr_start && (!validDate(f.agr_start) || !validDate(f.agr_end) || f.agr_end <= f.agr_start)) err('New agreement end date must be after the start date.');
         if (!validDate(f.received_on) || f.received_on > todayISO()) err('Received date cannot be in the future.');
         const dup = db().tickets.find(t => t.site_id === f.site_id && t.status === 'OPEN');
         if (dup) err(`Site ${f.site_id} already has an open ticket (${dup.ref}).`, 409);
@@ -326,6 +409,7 @@ window.SAM = window.SAM || {};
           type: String(body.type || '').toUpperCase(), site_id: String(body.site_id || '').trim().toUpperCase(), site_name: String(body.site_name || '').trim(),
           opened_on: body.opened_on || todayISO(), remarks: String(body.remarks || '').trim().slice(0, 1000),
         };
+        f.site_info = siteInfo(f.site_id, body);
         if (!['RENEWAL', 'OWNERSHIP'].includes(f.type)) err('Select Agreement Renewal or Ownership Change.');
         if (!f.site_id || !f.site_name) err('Site ID and Site Name are required.');
         if (!validDate(f.opened_on) || f.opened_on > todayISO()) err('The date cannot be in the future.');
@@ -350,14 +434,15 @@ window.SAM = window.SAM || {};
       case R === 'POST tickets/:id/action': {
         need();
         await B.call('ticket_action', { id: +p[1], action: body.action, date: body.date || todayISO(), note: String(body.note || '').trim().slice(0, 2000) });
-        await M.refresh();
+        await Promise.all([M.refresh(), body.action === 'legal_handed' ? M.loadMaster() : null]);
         return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
       }
       case R === 'POST tickets/:id/revert': {
         need();
         const note = String(body.note || '').trim(); if (!note) err('Please give a reason for the revert.');
+        const wasDone = (db().tickets.find(x => x.id === +p[1]) || {}).status === 'COMPLETED';
         await B.call('revert_last', { id: +p[1], note: note.slice(0, 2000) });
-        await M.refresh();
+        await Promise.all([M.refresh(), wasDone ? M.loadMaster() : null]);
         return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
       }
       case R === 'POST tickets/:id/comment': {
@@ -369,7 +454,27 @@ window.SAM = window.SAM || {};
       }
       case R === 'GET aging': need(); return { users: agingRows() };
       case R === 'GET notifications': return notifications();
-      case R === 'GET master': need(); return { rows: masterRows(), can_download: isSAQ(M.me) };
+      case R === 'GET master': {
+        need();
+        if (q('reload')) await M.loadMaster();
+        const open = new Map(db().tickets.filter(t => t.status === 'OPEN').map(t => [t.site_id, { id: t.id, ref: t.ref }]));
+        return { rows: M.master.map(r => Object.assign({}, r, { open_ticket: r.category === 'Main' ? open.get(r.site_id) || null : null })),
+          can_download: isSAQ(M.me), can_import: isAdmin(M.me), today: todayISO() };
+      }
+      case R === 'GET site': {
+        need();
+        const r = siteLookup(q('id'), q('name'));
+        const open = r.main ? db().tickets.find(t => t.site_id === r.main.site_id && t.status === 'OPEN') : (q('id') ? db().tickets.find(t => t.site_id === String(q('id')).trim().toUpperCase() && t.status === 'OPEN') : null);
+        return Object.assign(r, { open_ticket: open ? { id: open.id, ref: open.ref } : null, days_left: r.main && r.main.agr_end ? calDays(todayISO(), r.main.agr_end) : null });
+      }
+      case R === 'GET site-suggest': need(); return { items: siteSuggest(q('q'), q('field')) };
+      case R === 'POST tickets/:id/dates': {
+        need();
+        if (!validDate(body.agr_start) || !validDate(body.agr_end) || body.agr_end <= body.agr_start) err('Enter a valid new agreement start and end date.');
+        await B.call('set_new_dates', { id: +p[1], agr_start: body.agr_start, agr_end: body.agr_end });
+        await M.refresh();
+        return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
+      }
       case R === 'GET insights': return insights();
       case R === 'GET admin/users': needAdmin(); return { users: db().profiles.slice().sort((a, b) => (a.dept + a.name).localeCompare(b.dept + b.name)).map(x => Object.assign(pub(x), { created_at: x.created_at })) };
       default:
@@ -435,8 +540,12 @@ window.SAM = window.SAM || {};
     const mine = open.filter(d => d.handler_id === u.id || d.created_by === u.id);
     const action = rows.filter(t => t.status === 'OPEN' && canAct(u, t, t.stage)).map(t => ticketDict(t));
     const by_stage = {}; open.forEach(d => { by_stage[d.stage] = (by_stage[d.stage] || 0) + 1; });
-    const expiring = rows.filter(t => t.status === 'COMPLETED').map(t => ({ id: t.id, ref: t.ref, site_id: t.site_id, site_name: t.site_name, agr_end: t.agr_end, days: calDays(today, t.agr_end), has_open: rows.some(o => o.site_id === t.site_id && o.status === 'OPEN') }))
-      .filter(x => x.days <= 180).sort((a, b) => a.days - b.days);
+    // renewal radar from the master data: Main agreements ending in the next 180 days (or ended in the last 30)
+    const openBySite = new Map(rows.filter(t => t.status === 'OPEN').map(t => [t.site_id, t]));
+    const expiring = M.master.filter(r => r.category === 'Main' && r.agr_end && !/removed/i.test(r.site_status || ''))
+      .map(r => { const o = openBySite.get(r.site_id); return { id: o ? o.id : null, ref: o ? o.ref : null, agreement_id: r.agreement_id, site_id: r.site_id, site_name: r.site_name, agr_end: r.agr_end, days: calDays(today, r.agr_end), has_open: !!o }; })
+      .filter(x => x.days <= 180 && x.days >= -30).sort((a, b) => a.days - b.days);
+    const expiringCount = expiring.length;
     return {
       counts: {
         open: open.length, mine: mine.length, action: action.length, pool: open.filter(d => d.stage === 'DRAFT_POOL').length,
@@ -448,7 +557,7 @@ window.SAM = window.SAM || {};
       },
       action: action.sort((a, b) => (a.days_left || 0) - (b.days_left || 0)).slice(0, 12),
       mine: mine.sort((a, b) => (b.stage_age || 0) - (a.stage_age || 0)).slice(0, 12),
-      by_stage, expiring: expiring.slice(0, 8),
+      by_stage, expiring: expiring.slice(0, 8), expiring_count: expiringCount, master_count: M.master.length,
       holidays: db().holidays.filter(h => h.date >= today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4),
       is_working_day: isWd(today),
     };

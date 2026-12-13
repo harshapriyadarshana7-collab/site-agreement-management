@@ -15,14 +15,24 @@ window.SAM = window.SAM || {};
   const authPw = pw => 'sam#' + pw;
   const check = r => { if (r.error) throw new Error(r.error.message); return r.data; };
   const profile = id => sb.from('sam_profiles').select('*').eq('id', id).maybeSingle().then(check);
-  const all = (table, order) => sb.from(table).select('*').order(order).limit(20000).then(check);
+  // Supabase returns at most 1000 rows per request, so read every table page by page
+  const all = async (table, order) => {
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const page = check(await sb.from(table).select('*').order(order).range(from, from + 999));
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  };
 
   const RPC = {
-    create_ticket: a => ['sam_create_ticket', { p_flow: a.flow, p_site_id: a.site_id, p_site_name: a.site_name, p_agr_start: a.agr_start, p_agr_end: a.agr_end, p_received_on: a.received_on, p_remarks: a.remarks }],
+    create_ticket: a => ['sam_create_ticket', { p_flow: a.flow, p_site_id: a.site_id, p_site_name: a.site_name, p_agr_start: a.agr_start || null, p_agr_end: a.agr_end || null, p_received_on: a.received_on, p_remarks: a.remarks, p_site_info: a.site_info || null }],
+    set_new_dates: a => ['sam_set_new_dates', { p_id: a.id, p_start: a.agr_start, p_end: a.agr_end }],
+    master_import: a => ['sam_master_import', { p_rows: a.rows, p_replace: !!a.replace }],
     ticket_action: a => ['sam_ticket_action', { p_id: a.id, p_action: a.action, p_date: a.date, p_note: a.note || '' }],
     add_comment: a => ['sam_add_comment', { p_id: a.id, p_note: a.note }],
     revert_last: a => ['sam_revert_last', { p_id: a.id, p_note: a.note }],
-    create_case: a => ['sam_create_case', { p_type: a.type, p_site_id: a.site_id, p_site_name: a.site_name, p_opened_on: a.opened_on, p_remarks: a.remarks }],
+    create_case: a => ['sam_create_case', { p_type: a.type, p_site_id: a.site_id, p_site_name: a.site_name, p_opened_on: a.opened_on, p_remarks: a.remarks, p_site_info: a.site_info || null }],
     complete_datasheet: a => ['sam_complete_datasheet', { p_id: a.id, p_date: a.date, p_flow: a.flow, p_agr_start: a.agr_start, p_agr_end: a.agr_end, p_rent: a.rent, p_note: a.note || '' }],
     update_profile: a => ['sam_update_profile', { p_name: a.name, p_phone: a.phone, p_designation: a.designation }],
     admin_update_user: a => ['sam_admin_update_user', { p_id: a.id, p_dept: a.dept, p_is_runner: a.is_runner, p_active: a.active }],
@@ -77,6 +87,7 @@ window.SAM = window.SAM || {};
       const s = {}; settings.forEach(x => { s[x.key] = x.value; });
       return { profiles, tickets, runs, events, holidays, settings: s };
     },
+    fetchMaster() { return all('sam_master', 'id'); },
     async call(name, args) {
       const [fn, params] = RPC[name](args || {});
       return sb.rpc(fn, params).then(check).catch(friendly);

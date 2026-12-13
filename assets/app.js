@@ -240,7 +240,7 @@ const NAV = () => [
   ['sec', 'Tracking'],
   ['#/tickets', 'board', 'All tickets'],
   ['#/aging', 'clock', 'Aging'],
-  ['#/master', 'sheet', 'Master sheet'],
+  ['#/master', 'sheet', 'Master data'],
   ['#/process', 'flow', 'Process map'],
   isAdmin() && ['sec', 'Administration'],
   isAdmin() && ['#/insights', 'chart', 'Insights'],
@@ -343,7 +343,7 @@ async function pgDashboard(pg) {
       ${kpi('Overdue (all)', c.overdue, 'fire', 'bad', 'Past stage TAT', '#/tickets')}
       ${kpi('With vendor (Techno)', c.vendor, 'truck', 'vendor', 'Handover / LL signing', isSAQ() ? '#/vendor' : '')}
       ${kpi('Renewal & ownership', c.pre, 'undo', 'legal', 'Cases before the agreement', '#/pre')}
-      ${kpi('Completed', c.completed, 'check', 'ok', `${c.done_month} this month`, '#/master')}
+      ${kpi('Completed', c.completed, 'check', 'ok', `${c.done_month} this month`, '#/tickets')}
     </div>
     <div class="grid g-dash">
       <div class="stack">
@@ -355,7 +355,8 @@ async function pgDashboard(pg) {
           ${Object.keys(d.by_stage).length ? Object.entries(stages).filter(([k]) => d.by_stage[k]).map(([k, s]) => `<div class="hbar"><span class="lb" title="${esc(s.label)}">${esc(s.label)}</span><span class="tr"><i style="width:${d.by_stage[k] / maxStage * 100}%"></i></span><b>${d.by_stage[k]}</b></div>`).join('') : '<div class="muted small">No open tickets.</div>'}
         </div></div>
         <div class="card"><div class="card-h">${ic('radar', 'width=18')}<h3>Renewal radar</h3><span class="chip right">next 180 days</span></div><div class="card-b">
-          ${d.expiring.length ? d.expiring.map(x => `<div class="row" style="padding:6px 0;border-bottom:1px dashed var(--line);cursor:pointer" data-go="#/t/${x.id}"><div class="grow"><b>${esc(x.site_id)}</b> <span class="small muted">${esc(x.site_name)}</span><div class="tiny muted">Agreement ends ${fmtDate(x.agr_end)}</div></div><span class="chip ${x.days < 0 ? 'bad' : x.days < 60 ? 'warn' : 'info'}">${x.days < 0 ? 'Expired' : x.days + ' days'}</span>${isSAQ() && !x.has_open ? `<button class="btn sm" data-renew="${esc(x.site_id)}" data-name="${esc(x.site_name)}" title="Open an agreement renewal case">${ic('undo')} Renew</button>` : x.has_open ? '<span class="chip vendor">In progress</span>' : ''}</div>`).join('') : '<div class="muted small">No completed agreements expire in the next 6 months.</div>'}
+          ${d.expiring.length ? d.expiring.map(x => `<div class="row" style="padding:6px 0;border-bottom:1px dashed var(--line);${x.id ? 'cursor:pointer' : ''}" ${x.id ? `data-go="#/t/${x.id}"` : ''}><div class="grow"><b>${esc(x.site_id)}</b> <span class="small muted">${esc(x.site_name || '')}</span><div class="tiny muted">${esc(x.agreement_id || '')} ends ${fmtDate(x.agr_end)}</div></div><span class="chip ${x.days < 0 ? 'bad' : x.days < 60 ? 'warn' : 'info'}">${x.days < 0 ? 'Expired' : x.days + ' days'}</span>${isSAQ() && !x.has_open ? `<button class="btn sm" data-renew="${esc(x.site_id)}" data-name="${esc(x.site_name)}" title="Open an agreement renewal case">${ic('undo')} Renew</button>` : x.has_open ? '<span class="chip vendor">In progress</span>' : ''}</div>`).join('') : (d.master_count ? '<div class="muted small">No agreements in the master data end in the next 6 months.</div>' : '<div class="muted small">The master data is empty — import the Agreement list on the Master data page.</div>')}
+          ${d.expiring_count > 8 ? `<a class="small" href="#/master" style="display:block;margin-top:8px">All ${d.expiring_count} on the Master data page →</a>` : ''}
         </div></div>
         <div class="card"><div class="card-h">${ic('cal', 'width=18')}<h3>Upcoming holidays</h3><span class="small muted right">TAT skips these</span></div><div class="card-b">
           ${d.holidays.map(h => `<div class="row" style="padding:5px 0"><span class="chip">${fmtDate(h.date)}</span><span class="small">${esc(h.name)}</span></div>`).join('') || '<span class="muted small">None configured.</span>'}
@@ -421,6 +422,62 @@ async function pgAll(pg) {
 }
 
 // ---------- New request
+// ---------- Site fields with master-data autofill (Site ID <-> Site Name)
+const STATUSES = ['On Air', 'Upcoming', 'STR retain', 'Vacating', 'Tower Vacating', 'Switched off', 'Dummy (Billing)', 'Removed'];
+function siteFields(pre = {}) {
+  return `<div class="field"><label>Site ID *</label><input class="input mono" name="site_id" required autocomplete="off" list="dl-site-id" placeholder="Type a Site ID, e.g. COL029" style="text-transform:uppercase" value="${esc(pre.site_id || '')}"><datalist id="dl-site-id"></datalist></div>
+    <div class="field"><label>Site name *</label><input class="input" name="site_name" required autocomplete="off" list="dl-site-name" placeholder="…or type the Site Name" value="${esc(pre.site_name || '')}"><datalist id="dl-site-name"></datalist></div>
+    <div class="full" id="siteinfo"></div>`;
+}
+const mdRow = (k, v) => v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : '';
+function masterCard(main, subs, title = 'Existing master data') {
+  if (!main) return '';
+  const days = main.agr_end ? Math.round((new Date(main.agr_end) - new Date(todayISO())) / 864e5) : null;
+  return `<div class="card" style="box-shadow:none;background:var(--panel2)"><div class="card-h">${ic('sheet', 'width=18')}<h3>${title}</h3>
+      ${days == null ? '<span class="chip right">No agreement yet</span>' : `<span class="chip right ${days < 0 ? 'bad' : days < 180 ? 'warn' : 'ok'}">${days < 0 ? 'Expired ' + Math.abs(days) + ' days ago' : days + ' days left'}</span>`}</div>
+    <div class="card-b"><dl class="kv">${mdRow('Agreement ID', main.agreement_id)}${mdRow('Tower owner', main.party)}${mdRow('Land owner', main.land_owner)}${mdRow('Site address', main.site_address)}${mdRow('Site status', main.site_status)}${mdRow('Type', main.type)}
+      <dt>Current agreement</dt><dd>${main.agr_start ? `${fmtDate(main.agr_start)} → ${fmtDate(main.agr_end)} <span class="muted small">(${esc(main.start_quarter || '')} → ${esc(main.end_quarter || '')})</span>` : '<span class="muted">—</span>'}</dd>
+      ${subs && subs.length ? `<dt>Sub agreements</dt><dd>${subs.map(s => `<div class="small">${esc(s.agreement_id || '')} · ${esc(s.party || '')} · ends ${fmtDate(s.agr_end)}</div>`).join('')}</dd>` : ''}</dl></div></div>`;
+}
+function bindSite(form) {
+  if (!form || !form.site_id) return;
+  const idIn = form.site_id, nameIn = form.site_name, box = $('#siteinfo', form);
+  let timer = null;
+  const suggest = async (inp, field, dl) => {
+    const { items } = await api('GET', `/api/site-suggest?field=${field}&q=${encodeURIComponent(inp.value)}`);
+    $('#' + dl).innerHTML = items.map(i => field === 'id' ? `<option value="${esc(i.site_id)}">${esc(i.site_name || '')}</option>` : `<option value="${esc(i.site_name || '')}">${esc(i.site_id)}</option>`).join('');
+  };
+  const show = r => {
+    const warn = r.open_ticket ? `<div class="banner warn" style="margin:0 0 10px">${ic('alert')}<div>This site already has an open ticket: <a href="#/t/${r.open_ticket.id}">${esc(r.open_ticket.ref)}</a>.</div></div>` : '';
+    if (r.main) { box.innerHTML = warn + masterCard(r.main, r.subs, 'Found in master data — existing details'); return; }
+    if (r.matches && r.matches.length > 1) {
+      box.innerHTML = `<div class="banner" style="margin:0">${ic('alert')}<div>${r.matches.length} sites use this name — pick one: ${r.matches.map(m => `<button type="button" class="btn sm" data-pick="${esc(m.site_id)}">${esc(m.site_id)}</button>`).join(' ')}</div></div>`;
+      $$('[data-pick]', box).forEach(b => b.onclick = () => { idIn.value = b.dataset.pick; lookup('id'); });
+      return;
+    }
+    if (idIn.value.trim().length < 6) { box.innerHTML = warn; return; }   // still typing a Site ID
+    if ($('[name=party]', box)) return;                                     // keep what was typed in the new-site fields
+    box.innerHTML = warn + `<div class="card" style="box-shadow:none;background:var(--panel2)"><div class="card-h">${ic('plus', 'width=18')}<h3>New site — not in the master data</h3><span class="chip right info">added to master on completion</span></div>
+      <div class="card-b form-grid">
+        <div class="field"><label>Tower owner</label><input class="input" name="party" placeholder="e.g. Hutch"></div>
+        <div class="field"><label>Land owner</label><input class="input" name="land_owner" placeholder="e.g. Private"></div>
+        <div class="field full"><label>Site address</label><input class="input" name="site_address"></div>
+        <div class="field"><label>Site status</label><select class="input" name="site_status"><option value="">—</option>${STATUSES.map(s => `<option>${s}</option>`).join('')}</select></div>
+        <div class="field"><label>Type</label><select class="input" name="type"><option value="">—</option><option>Own</option><option>Sharing</option></select></div>
+      </div></div>`;
+  };
+  const lookup = async by => {
+    const v = by === 'id' ? idIn.value.trim() : nameIn.value.trim(); if (!v) { show({}); return; }
+    const r = await api('GET', `/api/site?${by === 'id' ? 'id' : 'name'}=${encodeURIComponent(v)}`);
+    if (r.main) { if (by === 'id') nameIn.value = r.main.site_name || nameIn.value; else idIn.value = r.main.site_id; }
+    if (by === 'name' && !r.main && !(r.matches || []).length) { if (idIn.value.trim()) return lookup('id'); box.innerHTML = ''; return; }
+    show(r);
+  };
+  idIn.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { suggest(idIn, 'id', 'dl-site-id'); lookup('id'); }, 200); });
+  nameIn.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { suggest(nameIn, 'name', 'dl-site-name'); lookup('name'); }, 200); });
+  if (idIn.value) lookup('id'); else if (nameIn.value) lookup('name');
+}
+
 async function pgNew(pg) {
   if (!isSAQ()) { pg.innerHTML = `<div class="err">Only SAQ officers can submit management sheets.</div>`; return; }
   const pre = S.prefill || {}; S.prefill = null;
@@ -444,8 +501,7 @@ async function pgNew(pg) {
     </div>
     ${isCase() ? `<div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>${flow === 'RENEWAL' ? 'Agreement renewal' : 'Ownership change'} — open case</h3></div><form class="card-b" id="cf">
       <div class="form-grid">
-        <div class="field"><label>Site ID *</label><input class="input mono" name="site_id" required placeholder="e.g. CMB0123" style="text-transform:uppercase" value="${esc(pre.site_id || '')}"></div>
-        <div class="field"><label>Site name *</label><input class="input" name="site_name" required placeholder="e.g. Kollupitiya Rooftop" value="${esc(pre.site_name || '')}"></div>
+        ${siteFields(pre)}
         <div class="field"><label>${flow === 'RENEWAL' ? 'Date LL was contacted' : 'Termination notice received date'} *</label><input class="input" type="date" name="opened_on" required value="${todayISO()}" max="${todayISO()}"></div>
         <div class="field"><label>Handled by</label><div class="input" style="background:var(--bg2)">${esc(S.user.name)} (until the end of the process)</div></div>
         <div class="field full"><label>Remarks (optional)</label><textarea class="input" name="remarks" placeholder="${flow === 'RENEWAL' ? 'Current agreement end date, offer details…' : 'New owner, notice details…'}"></textarea></div>
@@ -455,20 +511,20 @@ async function pgNew(pg) {
       <div class="row" style="margin-top:16px"><button class="btn primary right">${ic('check')} Open case</button></div>
     </form></div>` : flow ? `<div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>Management sheet — ${flow === 'LEGAL' ? 'Draft done by Legal' : 'Draft done by LL'}</h3></div><form class="card-b" id="nf">
       <div class="form-grid">
-        <div class="field"><label>Site ID *</label><input class="input mono" name="site_id" required placeholder="e.g. CMB0123" style="text-transform:uppercase"></div>
-        <div class="field"><label>Site name *</label><input class="input" name="site_name" required placeholder="e.g. Kollupitiya Rooftop"></div>
-        <div class="field"><label>Agreement start date *</label><input class="input" type="date" name="agr_start" required></div>
-        <div class="field"><label>Agreement end date *</label><input class="input" type="date" name="agr_end" required></div>
+        ${siteFields(pre)}
+        <div class="field"><label>New agreement start date <span class="faint">(optional now)</span></label><input class="input" type="date" name="agr_start"></div>
+        <div class="field"><label>New agreement end date <span class="faint">(optional now)</span></label><input class="input" type="date" name="agr_end"></div>
         <div class="field"><label>${flow === 'LEGAL' ? 'Management sheet received date' : 'LL draft received date'} *</label><input class="input" type="date" name="received_on" required value="${todayISO()}" max="${todayISO()}"><span class="tiny muted">${flow === 'LEGAL' ? 'Must reach Legal within 24 h (1 working day) of this date.' : 'Date SAQ received the landlord draft.'}</span></div>
         <div class="field"><label>Agreement term</label><div class="input" id="term" style="background:var(--bg2)">—</div></div>
         <div class="field full"><label>Remarks (optional)</label><textarea class="input" name="remarks" placeholder="Anything Legal should know…"></textarea></div>
       </div>
       <div class="banner" id="preview" style="margin:16px 0 0">${ic('clock')}<div>Calculating TAT…</div></div>
       <div id="nerr" style="margin-top:12px"></div>
-      <div class="row" style="margin-top:16px"><span class="small muted">Once submitted, ticket details are locked. The ticket is tracked until it is handed over to Legal.</span><button class="btn primary right">${ic('check')} Submit request</button></div>
+      <div class="row" style="margin-top:16px"><span class="small muted">Site details are locked once submitted. The new agreement dates can be added later on the ticket, and are written to the master data when the ticket is completed.</span><button class="btn primary right">${ic('check')} Submit request</button></div>
     </form></div>` : `<div class="empty card">${ic('flow')}<div>Pick a process type above to continue.</div></div>`}`;
     $$('.choice button', pg).forEach(b => b.onclick = () => { flow = b.dataset.f; draw(); });
     if (!flow) return;
+    bindSite($('#cf') || $('#nf'));
     if (isCase()) {
       const cf = $('#cf');
       cf.onsubmit = async e => {
@@ -560,7 +616,7 @@ async function pgTicket(pg, id) {
             <div id="aerr" style="margin-top:10px"></div>
             <div class="row wrap" style="margin-top:14px;gap:8px">${t.actions.map(a => `<button type="button" class="btn ${a.style}" data-act="${a.key}" data-note="${a.needs_note ? 1 : 0}">${a.style === 'danger' ? ic('alert') : ic('check')} ${esc(a.label)}</button>`).join('')}</div>
           </form>` : `<div class="banner" style="margin:16px 0 0">${ic('user')}<div>${waitingOn(t)}</div></div>`}
-        </div></div>` : `<div class="card"><div class="card-b row" style="gap:16px"><div class="ring" style="--p:100;--c:var(--ok)"><div><div><b>${t.total_age}</b><span>working days</span></div></div></div><div><h3 style="font-size:18px">Agreement completed & handed over to Legal</h3><p class="muted">This site is now in the <a href="#/master">master sheet</a>.</p></div></div></div>`}
+        </div></div>` : `<div class="card"><div class="card-b row" style="gap:16px"><div class="ring" style="--p:100;--c:var(--ok)"><div><div><b>${t.total_age}</b><span>working days</span></div></div></div><div><h3 style="font-size:18px">Agreement completed & handed over to Legal</h3><p class="muted">The new agreement dates are now in the <a href="#/master">master data</a>.</p></div></div></div>`}
         <div class="card"><div class="card-h">${ic('list', 'width=18')}<h3>Stage history & TAT</h3></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Stage</th><th>Started</th><th>Due</th><th>Ended</th><th>Took</th><th>Result</th><th>By</th><th></th></tr></thead><tbody>
           ${t.runs.map(r => `<tr><td><b class="small">${esc(r.label)}</b></td><td class="small">${fmtDate(r.started_on)}</td><td class="small">${fmtDate(r.due_on)}</td><td class="small">${r.ended_on ? fmtDate(r.ended_on) : '<span class="chip info">in progress</span>'}</td><td><b>${r.live_elapsed ?? '—'}</b><span class="muted small">/${r.tat} wd</span></td>
           <td>${r.ended_on ? (r.on_time ? '<span class="chip ok">On time</span>' : '<span class="chip bad">Late</span>') : ''} ${/reject/.test(r.outcome || '') ? '<span class="chip bad">Rejected</span>' : ''}</td><td class="small">${esc(r.actor_name || '')}</td><td>${t.revert && t.revert.can && t.revert.run_id === r.id ? `<button class="btn sm" data-revert title="Undo this step">${ic('undo')} Revert</button>` : ''}</td></tr>`).join('')}
@@ -569,12 +625,15 @@ async function pgTicket(pg, id) {
       <div class="stack">
         <div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>Agreement details</h3><span class="chip right" title="Ticket details are locked after submission">🔒 Locked</span></div><div class="card-b">
           <dl class="kv"><dt>Site ID</dt><dd class="mono">${esc(t.site_id)}</dd><dt>Site name</dt><dd>${esc(t.site_name)}</dd><dt>Case type</dt><dd>${esc(t.case_label)}</dd>
-          <dt>Agreement</dt><dd>${t.agr_start ? `${fmtDate(t.agr_start)} → ${fmtDate(t.agr_end)}` : '<span class="muted">Set at the datasheet step</span>'}</dd>
+          <dt>New agreement</dt><dd>${t.agr_start ? `${fmtDate(t.agr_start)} → ${fmtDate(t.agr_end)}` : `<span class="${t.status === 'OPEN' ? 'chip warn' : 'muted'}">${t.in_pre ? 'Entered at the datasheet step' : 'Not entered yet — needed before completion'}</span>`}
+            ${t.can_set_dates ? `<div><button class="btn sm" id="setdates" style="margin-top:6px">${ic('cal')} ${t.agr_start ? 'Change' : 'Set'} new agreement dates</button></div>` : ''}</dd>
           ${t.monthly_rent != null ? `<dt>Monthly rent</dt><dd>LKR ${Number(t.monthly_rent).toLocaleString('en-LK', { minimumFractionDigits: 2 })}</dd>` : ''}
           <dt>${t.pre_type === 'RENEWAL' ? 'LL contacted' : t.pre_type === 'OWNERSHIP' ? 'Termination notice' : t.flow === 'LEGAL' ? 'Mgmt sheet received' : 'LL draft received'}</dt><dd>${fmtDate(t.received_on)}</dd>
           ${t.datasheet_on ? `<dt>Datasheet / mgmt sheet</dt><dd>${fmtDate(t.datasheet_on)}</dd>` : ''}<dt>Requested by</dt><dd>${esc(t.created_by_name)}</dd><dt>Signing route</dt><dd>${t.sign_route === 'VENDOR' ? 'Via vendor (Techno)' : t.sign_route === 'DIRECT' ? 'Directly with LL' : '—'}</dd>
           ${t.remarks ? `<dt>Remarks</dt><dd style="white-space:pre-wrap">${esc(t.remarks)}</dd>` : ''}</dl>
           ${isAdmin() && t.status === 'OPEN' && t.handler_id ? `<button class="btn sm" id="reasg" style="margin-top:14px">${ic('user')} Reassign officer</button>` : ''}
+          ${t.master_main ? `<div style="margin-top:14px">${masterCard(t.master_main, t.master_subs, t.status === 'COMPLETED' ? 'Master data (after this ticket)' : 'Current agreement — master data')}</div>`
+            : `<div class="banner" style="margin:14px 0 0">${ic('plus')}<div>New site — it is added to the master data when this ticket is completed.</div></div>`}
         </div></div>
         <div class="card"><div class="card-h">${ic('bell', 'width=18')}<h3>Activity</h3></div><div class="card-b">
           ${canComment && t.status === 'OPEN' ? `<form id="cmf" class="row" style="margin-bottom:16px"><input class="input" name="note" placeholder="${t.stage.startsWith('VENDOR') ? 'Log a vendor follow-up…' : 'Add a note…'}"><button class="btn sm">Add</button></form>` : ''}
@@ -589,7 +648,7 @@ async function pgTicket(pg, id) {
     try {
       const extra = f.flow ? { flow: f.flow.value, rent: f.rent.value, agr_start: f.agr_start.value, agr_end: f.agr_end.value } : {};
       const r = await api('POST', `/api/tickets/${t.id}/action`, Object.assign({ action: b.dataset.act, date: f.date.value, note: f.note.value }, extra));
-      if (r.ticket.status === 'COMPLETED') { confetti(); toast(`${r.ticket.site_id} completed and added to the master sheet 🎉`, 'ok'); }
+      if (r.ticket.status === 'COMPLETED') { confetti(); toast(`${r.ticket.site_id} completed — master data updated 🎉`, 'ok'); }
       else toast(`Moved to: ${r.ticket.stage_label}`, 'ok');
       route();
     } catch (er) { $('#aerr').innerHTML = `<div class="err">${esc(er.message)}</div>`; $$('[data-act]', pg).forEach(x => x.disabled = false); }
@@ -597,6 +656,20 @@ async function pgTicket(pg, id) {
   $$('[data-revert]', pg).forEach(b => b.onclick = () => revertDialog(t));
   const cmf = $('#cmf');
   if (cmf) cmf.onsubmit = async e => { e.preventDefault(); try { await api('POST', `/api/tickets/${t.id}/comment`, { note: cmf.note.value }); route(); } catch (er) { toast(er.message, 'bad'); } };
+  const sd = $('#setdates');
+  if (sd) sd.onclick = () => {
+    const m = modal(`<div class="card-h">${ic('cal', 'width=18')}<h3>New agreement dates — ${esc(t.site_id)}</h3></div><form class="card-b stack" id="ndf">
+      <div class="form-grid"><div class="field"><label>New agreement start *</label><input class="input" type="date" name="agr_start" required value="${t.agr_start || ''}"></div>
+      <div class="field"><label>New agreement end *</label><input class="input" type="date" name="agr_end" required value="${t.agr_end || ''}"></div></div>
+      ${t.master_main && t.master_main.agr_end ? `<div class="small muted">Current agreement in the master: ${fmtDate(t.master_main.agr_start)} → ${fmtDate(t.master_main.agr_end)}</div>` : ''}
+      <div class="small muted">These dates replace the site's agreement dates in the master data when the ticket is completed.</div>
+      <div id="nderr"></div><div class="row"><button type="button" class="btn right" data-close>Cancel</button><button class="btn primary">Save dates</button></div></form>`);
+    $('#ndf', m.el).onsubmit = async e => {
+      e.preventDefault();
+      try { await api('POST', `/api/tickets/${t.id}/dates`, { agr_start: e.target.agr_start.value, agr_end: e.target.agr_end.value }); m.close(); toast('New agreement dates saved', 'ok'); route(); }
+      catch (er) { $('#nderr', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; }
+    };
+  };
   const rb = $('#reasg');
   if (rb) rb.onclick = async () => {
     const { users } = await api('GET', '/api/admin/users');
@@ -652,17 +725,88 @@ async function pgAging(pg) {
 
 // ---------- Master
 async function pgMaster(pg) {
-  const d = await api('GET', '/api/master');
-  const draw = q => {
-    const rows = d.rows.filter(r => !q || (r.site_id + r.site_name + r.ref).toUpperCase().includes(q));
-    return rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Site ID</th><th>Site name</th><th>Case / process</th><th>Agreement</th><th>Rent</th><th>Signing</th><th>SAQ officer</th><th>Completed</th><th>Working days</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td class="mono"><b>${esc(r.site_id)}</b><div class="ref">${esc(r.ref)}</div></td><td>${esc(r.site_name)}</td><td class="small">${r.case_type !== 'New agreement' ? `<b>${esc(r.case_type)}</b><br>` : ''}${esc(r.flow)}</td><td class="small">${fmtDate(r.agr_start)} → ${fmtDate(r.agr_end)}</td><td class="small">${r.monthly_rent === '' ? '—' : 'LKR ' + Number(r.monthly_rent).toLocaleString('en-LK')}</td><td class="small">${esc(r.sign_route)}</td><td class="small">${esc(r.handler || '')}</td><td class="small">${fmtDate(r.completed_on)}</td><td><b>${r.working_days}</b>${r.revisions ? ` <span class="chip bad">${r.revisions}× rej</span>` : ''}</td></tr>`).join('')}
-    </tbody></table></div>` : `<div class="empty">${ic('sheet')}<div>No completed agreements yet. Sites are added automatically when a ticket is handed over to Legal.</div></div>`;
+  const d = await api('GET', '/api/master?reload=1');
+  const all = d.rows, today = d.today;
+  const daysTo = s => s ? Math.round((new Date(s) - new Date(today)) / 864e5) : null;
+  const F = { q: '', cat: 'Main', status: '', exp: '', page: 0 };
+  const PER = 100;
+  const statuses = [...new Set(all.map(r => r.site_status).filter(Boolean))].sort();
+  const main = all.filter(r => r.category === 'Main');
+  const stats = {
+    main: main.filter(r => r.agreement_id).length, sites: main.length, sub: all.filter(r => r.category === 'Sub').length,
+    noAgr: main.filter(r => !r.agr_end).length,
+    soon: main.filter(r => { const x = daysTo(r.agr_end); return x != null && x >= 0 && x <= 180; }).length,
+    expired: main.filter(r => { const x = daysTo(r.agr_end); return x != null && x < 0; }).length,
   };
-  pg.innerHTML = head('Agreement master sheet', `${d.rows.length} completed site agreements. Rows are added automatically when the whole process is complete.`,
-    `<div class="search">${ic('search')}<input class="input" id="q" placeholder="Search…"></div>${d.can_download ? `<button class="btn primary" id="dlx">${ic('down')} Download Excel</button>` : '<span class="chip">Download: SAQ only</span>'}`) + `<div class="card" id="mbox">${draw('')}</div>`;
-  $('#q').oninput = e => $('#mbox').innerHTML = draw(e.target.value.trim().toUpperCase());
+  const filtered = () => {
+    const q = F.q.toLowerCase();
+    return all.filter(r => (F.cat === 'All' || r.category === F.cat) && (!F.status || r.site_status === F.status) &&
+      (!F.exp || (() => { const x = daysTo(r.agr_end); return F.exp === 'none' ? x == null : F.exp === 'expired' ? x != null && x < 0 : x != null && x >= 0 && x <= +F.exp; })()) &&
+      (!q || [r.agreement_id, r.site_id, r.site_name, r.party, r.site_address, r.land_owner].some(v => String(v || '').toLowerCase().includes(q))))
+      .sort((a, b) => String(a.site_id).localeCompare(String(b.site_id)));
+  };
+  const endChip = r => { const x = daysTo(r.agr_end); if (x == null) return '<span class="faint small">—</span>'; return `${fmtDate(r.agr_end)}${x < 0 ? ' <span class="chip bad">expired</span>' : x <= 180 ? ` <span class="chip warn">${x}d</span>` : ''}`; };
+  const drawTable = () => {
+    const rows = filtered(), pages = Math.max(1, Math.ceil(rows.length / PER)); F.page = Math.min(F.page, pages - 1);
+    const slice = rows.slice(F.page * PER, F.page * PER + PER);
+    $('#mbox').innerHTML = rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Agreement ID</th><th>Site ID</th><th>Site Name</th><th>${F.cat === 'Sub' ? 'Other Party' : 'Tower Owner'}</th><th>Land Owner</th><th>Site Address</th><th>Site Status</th><th>Category</th><th>Agreement Start</th><th>Agreement End</th><th>Start Q</th><th>End Q</th><th>Type</th><th></th></tr></thead><tbody>
+      ${slice.map(r => `<tr><td class="mono small">${esc(r.agreement_id || '—')}</td><td class="mono"><b>${esc(r.site_id)}</b></td><td>${esc(r.site_name || '')}</td><td class="small">${esc(r.party || '')}</td><td class="small">${esc(r.land_owner || '')}</td><td class="small" style="max-width:260px">${esc(r.site_address || '')}</td>
+        <td class="small">${esc(r.site_status || '')}</td><td class="small">${esc(r.category)}</td><td class="small">${fmtDate(r.agr_start)}</td><td class="small">${endChip(r)}</td><td class="small">${esc(r.start_quarter || '')}</td><td class="small">${esc(r.end_quarter || '')}</td><td class="small">${esc(r.type || '')}</td>
+        <td>${r.open_ticket ? `<a class="chip vendor" href="#/t/${r.open_ticket.id}">${esc(r.open_ticket.ref)}</a>` : r.category === 'Main' && isSAQ() ? `<button class="btn sm" data-renew="${esc(r.site_id)}" data-name="${esc(r.site_name || '')}" title="Open an agreement renewal case">${ic('undo')} Renew</button>` : ''}${r.source === 'process' ? ` <span class="chip ok" title="Updated by ${esc(r.last_ref || 'a ticket')}">${esc(r.last_ref || 'updated')}</span>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="row" style="padding:12px 16px;border-top:1px solid var(--line)"><span class="small muted">${rows.length.toLocaleString()} rows · page ${F.page + 1} of ${pages}</span>
+      <button class="btn sm right" id="pprev" ${F.page ? '' : 'disabled'}>‹ Prev</button><button class="btn sm" id="pnext" ${F.page < pages - 1 ? '' : 'disabled'}>Next ›</button></div>`
+      : `<div class="empty">${ic('sheet')}<div>${all.length ? 'No rows match these filters.' : 'The master data is empty. ' + (d.can_import ? 'Use “Import Excel” to load the Agreement list.' : 'Ask the administrator to import the Agreement list.')}</div></div>`;
+    if ($('#pprev')) { $('#pprev').onclick = () => { F.page--; drawTable(); }; $('#pnext').onclick = () => { F.page++; drawTable(); }; }
+    $$('[data-renew]', pg).forEach(b => b.onclick = () => { S.prefill = { type: 'RENEWAL', site_id: b.dataset.renew, site_name: b.dataset.name }; location.hash = '#/new'; });
+  };
+  pg.innerHTML = head('Master data — Agreement list', 'The main site & agreement list used by every process. Typing a Site ID or Site Name on a new request fills in these details; completed tickets write their new agreement dates back here.',
+    `${d.can_download ? `<button class="btn primary" id="dlx">${ic('down')} Export Excel</button>` : '<span class="chip">Export: SAQ only</span>'}${d.can_import ? `<button class="btn" id="imp">${ic('sheet')} Import Excel</button>` : ''}`) + `
+    <div class="kpis">
+      ${kpi('Main agreements', stats.main.toLocaleString(), 'sheet', 'brand', `${stats.sites.toLocaleString()} sites · ${stats.noAgr} without agreement`)}
+      ${kpi('Sub agreements', stats.sub.toLocaleString(), 'list', 'info', 'Other parties on shared sites')}
+      ${kpi('Ending in 180 days', stats.soon, 'radar', 'warn', 'Main agreements', '')}
+      ${kpi('Expired', stats.expired.toLocaleString(), 'alert', 'bad', 'Main agreements past end date')}
+    </div>
+    <div class="card"><div class="card-h" style="flex-wrap:wrap;gap:8px">
+      <div class="search">${ic('search')}<input class="input" id="mq" placeholder="Search Site ID, name, agreement ID, owner, address…"></div>
+      <div class="seg" id="mcat">${['Main', 'Sub', 'All'].map(c => `<button data-c="${c}" class="${c === F.cat ? 'on' : ''}">${c}</button>`).join('')}</div>
+      <select class="input" id="mst" style="width:auto"><option value="">All statuses</option>${statuses.map(s => `<option>${esc(s)}</option>`).join('')}</select>
+      <select class="input" id="mexp" style="width:auto"><option value="">Any end date</option><option value="90">Ends ≤ 90 days</option><option value="180">Ends ≤ 180 days</option><option value="365">Ends ≤ 1 year</option><option value="expired">Expired</option><option value="none">No agreement</option></select>
+    </div><div id="mbox"></div></div>`;
+  drawTable();
+  $('#mq').oninput = e => { F.q = e.target.value.trim(); F.page = 0; drawTable(); };
+  $$('#mcat button').forEach(b => b.onclick = () => { F.cat = b.dataset.c; F.page = 0; $$('#mcat button').forEach(x => x.classList.toggle('on', x === b)); drawTable(); });
+  $('#mst').onchange = e => { F.status = e.target.value; F.page = 0; drawTable(); };
+  $('#mexp').onchange = e => { F.exp = e.target.value; F.page = 0; drawTable(); };
   if ($('#dlx')) $('#dlx').onclick = () => download(window.SAM.downloadMaster);
+  if ($('#imp')) $('#imp').onclick = importDialog;
+}
+function importDialog() {
+  const m = modal(`<div class="card-h">${ic('sheet', 'width=18')}<h3>Import master data (Excel)</h3></div><div class="card-b stack">
+    <div class="small">Choose the <b>Master data (Agreement list)</b> workbook. Sheets <b>Main</b> and <b>Sub</b> are read using their headers (Agreement ID, Site ID, Site Name, Tower Owner / Other Party, Land Owner, Site Address, Site Status, Category, Agreement Start/End Date, Start/End Quarter, Type).</div>
+    <input class="input" type="file" id="impf" accept=".xlsx,.xls">
+    <div id="impinfo"></div>
+    <div class="row"><button type="button" class="btn right" data-close>Cancel</button><button class="btn danger" id="impgo" disabled>Replace master data</button></div></div>`);
+  let parsed = null;
+  $('#impf', m.el).onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#impinfo', m.el).innerHTML = '<div class="skeleton"></div>';
+    try {
+      parsed = window.SAM.parseMasterWorkbook(await f.arrayBuffer());
+      $('#impinfo', m.el).innerHTML = `<div class="banner" style="margin:0">${ic('check')}<div><b>${parsed.rows.length.toLocaleString()}</b> rows found — Main ${parsed.main.toLocaleString()}, Sub ${parsed.sub.toLocaleString()}${parsed.skipped ? `, ${parsed.skipped} rows without a Site ID skipped` : ''}.<br>
+        Sheets: ${parsed.sheets.map(s => `${esc(s.name)} (${s.rows})`).join(', ')}</div></div>
+        <div class="banner warn" style="margin:10px 0 0">${ic('alert')}<div>This <b>replaces all ${window.SAM.master.length.toLocaleString()} current master rows</b>. Export the current data first if you may need it.</div></div>`;
+      $('#impgo', m.el).disabled = false;
+    } catch (er) { $('#impinfo', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; }
+  };
+  $('#impgo', m.el).onclick = async () => {
+    const b = $('#impgo', m.el); b.disabled = true;
+    try {
+      const r = await window.SAM.importMaster(parsed.rows, (done, total) => { b.textContent = `Importing… ${Math.round(done / total * 100)}%`; });
+      m.close(); toast(`Master data imported: ${r.inserted.toLocaleString()} rows`, 'ok'); route();
+    } catch (er) { $('#impinfo', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; b.disabled = false; b.textContent = 'Replace master data'; }
+  };
 }
 
 // ---------- Process map
@@ -686,8 +830,8 @@ async function pgProcess(pg) {
   <div class="card"><div class="card-b pmap">
     <div class="lane"><div class="lane-l">1 · Draft done by LL</div>${mg}${['LL_DRAFT_TO_LEGAL', 'LEGAL_REVIEW', 'PASS_TO_LL', 'LL_PRINT_REVIEW'].map(k => node(k)).join('')}<div class="node" style="border-style:dashed"><b>→ joins at “Collect printed agreement”</b></div></div>
     <div class="lane"><div class="lane-l">2 · Draft done by Legal</div>${mg}${['LEGAL_DRAFT', 'DRAFT_POOL', 'LL_CONFIRM', 'PRINT_REQUEST'].map(k => node(k)).join('')}<div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">LL rejected draft</b><span class="tiny muted">→ back to Legal draft</span></div></div>
-    <div class="lane"><div class="lane-l">Common · via Vendor</div>${['COLLECT_PRINTED', 'VENDOR_HANDOVER', 'VENDOR_SIGNING', 'COLLECT_SIGNED', 'LEGAL_HANDOVER'].map(k => node(k)).join('')}<div class="node" style="border-color:var(--ok)"><b style="color:var(--ok)">Master sheet</b><span class="tiny muted">auto-recorded</span></div></div>
-    <div class="lane"><div class="lane-l">Common · direct</div>${node('COLLECT_PRINTED')}${node('DIRECT_SIGN')}${node('LEGAL_HANDOVER')}<div class="node" style="border-color:var(--ok)"><b style="color:var(--ok)">Master sheet</b><span class="tiny muted">auto-recorded</span></div></div>
+    <div class="lane"><div class="lane-l">Common · via Vendor</div>${['COLLECT_PRINTED', 'VENDOR_HANDOVER', 'VENDOR_SIGNING', 'COLLECT_SIGNED', 'LEGAL_HANDOVER'].map(k => node(k)).join('')}<div class="node" style="border-color:var(--ok)"><b style="color:var(--ok)">Master data updated</b><span class="tiny muted">new agreement dates</span></div></div>
+    <div class="lane"><div class="lane-l">Common · direct</div>${node('COLLECT_PRINTED')}${node('DIRECT_SIGN')}${node('LEGAL_HANDOVER')}<div class="node" style="border-color:var(--ok)"><b style="color:var(--ok)">Master data updated</b><span class="tiny muted">new agreement dates</span></div></div>
   </div></div>
   <div class="grid g2" style="margin-top:16px">
     <div class="card"><div class="card-h"><h3>Rules built into the system</h3></div><div class="card-b small" style="line-height:1.7">

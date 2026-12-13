@@ -15,7 +15,7 @@ It is set up the same way as HUTCH BO:
 
 ### 1. Database (Supabase, free tier)
 1. At supabase.com, create a **new project**. Singapore is the closest region to Sri Lanka. All tables are prefixed `sam_`, so an existing project works too.
-2. Go to **SQL Editor → New query**, paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. Then do the same with [`supabase/002_renewal_ownership.sql`](supabase/002_renewal_ownership.sql), which adds Agreement Renewal and Ownership Change.
+2. Go to **SQL Editor → New query**, paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. Then do the same with [`supabase/002_renewal_ownership.sql`](supabase/002_renewal_ownership.sql) (Agreement Renewal and Ownership Change) and [`supabase/003_master_data.sql`](supabase/003_master_data.sql) (master data).
 3. Go to **Authentication → Sign In / Providers → Email** and turn **Confirm email** OFF.
 4. Go to **Project Settings → API** and copy the **Project URL** and the **anon public** key.
 
@@ -36,6 +36,17 @@ It is set up the same way as HUTCH BO:
 | **Techno (vendor)** | No login. SAQ records the handover, adds follow-up notes and confirms signing |
 
 People sign up with their email address and choose their department. Ticket details are locked once a ticket is submitted, and users can only edit their own profile. Every change goes through a database function that checks the caller's department and role, so the browser cannot write to the tables directly.
+
+## Master data (Agreement list)
+
+The **Master data** page holds the company's site and agreement list. It uses the same layout as the *Master data (Agreement list)* workbook: sheets **Main** and **Sub**, with the headers Agreement ID, Site ID, Site Name, Tower Owner / Other Party, Land Owner, Site Address, Site Status, Category, Agreement Start/End Date, Start/End Quarter and Type.
+
+* **Import Excel** (admin only) replaces the whole master with the chosen workbook.
+* **Export Excel** (SAQ and admin) downloads it in the same layout, ready to re-import.
+* **Autofill:** on every new request, typing a Site ID fills the Site Name, and typing a Site Name fills the Site ID. The current agreement and any sub-agreements are shown. If several sites share a name, you pick one.
+* **New agreement dates** are entered during the process: on the new request, at the datasheet step, or with *Set new agreement dates* on the ticket. A ticket can't be completed without them. On completion they are written to the site's Main row, with the quarters calculated automatically. A site that isn't in the master yet is added with the next AG number. Reverting the completion restores the previous row.
+
+The workbook contains company data. Keep it out of this public repository: `*.xlsx` is git-ignored. The data is stored only in Supabase, behind the login.
 
 ## Workflow (from the block diagram)
 
