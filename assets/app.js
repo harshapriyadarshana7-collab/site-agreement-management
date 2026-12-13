@@ -14,7 +14,7 @@ async function api(method, url, body) {
   catch (e) { if (e.status === 401 && S.user) { S.user = null; renderAuth(); } throw e; }
 }
 function download(fn) { try { fn(); toast('Excel file downloaded', 'ok'); } catch (e) { toast(e.message, 'bad'); } }
-const IMG = 'assets/img/process-flow.jpg';
+const IMG = 'assets/img/process-flow.webp';
 const LOGO = 'assets/img/hutch-logo.png';
 const HERO = 'assets/img/hero-handshake.jpg';
 function toast(msg, kind = '') {
@@ -116,6 +116,9 @@ const stageChip = t => {
   const cls = t.overdue ? 'bad pulse' : (t.days_left === 0 ? 'warn' : 'brand');
   return `<span class="chip ${cls}"><span class="d"></span>${esc(t.stage_label)}</span>`;
 };
+// case type (renewal / ownership change) + how the draft is prepared, once known
+const caseChips = t => (t.pre_type ? `<span class="chip ${t.pre_type === 'RENEWAL' ? 'vendor' : 'info'}">${t.pre_type === 'RENEWAL' ? 'Renewal' : 'Ownership change'}</span> ` : '')
+  + (t.flow ? `<span class="chip ${t.flow === 'LL' ? 'accent' : 'legal'}">${t.flow === 'LL' ? 'Draft by LL' : 'Draft by Legal'}</span>` : '');
 function ageBar(t) {
   if (t.status === 'COMPLETED') return `<span class="chip ok">${t.total_age} wd total</span>`;
   const tat = t.stage_tat || 1, a = t.stage_age || 0, pct = Math.min(100, Math.round(a / tat * 100));
@@ -133,7 +136,7 @@ function ticketTable(list, opts = {}) {
   return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Site</th><th>Process</th><th>Current stage</th><th>With</th><th>Stage aging</th><th>Total age</th><th>Due</th>${opts.action ? '<th></th>' : ''}</tr></thead><tbody>
   ${list.map(t => `<tr class="click" data-go="#/t/${t.id}">
     <td><div class="site">${esc(t.site_id)} · ${esc(t.site_name)}</div><div class="ref">${esc(t.ref)}${t.revisions ? ` · <span style="color:var(--bad)">${t.revisions}× rejected</span>` : ''}</div></td>
-    <td><span class="chip ${t.flow === 'LL' ? 'accent' : 'legal'}">${t.flow === 'LL' ? 'Draft by LL' : 'Draft by Legal'}</span></td>
+    <td><div class="row wrap" style="gap:4px">${caseChips(t)}</div></td>
     <td>${stageChip(t)}<div style="margin-top:4px">${t.status === 'OPEN' ? roleChip(t.stage) : ''}</div></td>
     <td>${t.handler_name ? `<div class="row" style="gap:8px">${avatar(t.handler_name, 26)}<span class="small">${esc(t.handler_name)}</span></div>` : '<span class="muted small">Unassigned</span>'}</td>
     <td>${ageBar(t)}</td>
@@ -231,6 +234,7 @@ const NAV = () => [
   isSAQ() && ['#/new', 'plus', 'New request'],
   ['#/tasks', 'task', 'My action queue', 'action'],
   !isLegal() && ['#/mine', 'inbox', 'My requests', 'mine'],
+  ['#/pre', 'undo', 'Renewal & ownership', 'pre'],
   isSAQ() && ['#/pool', 'pool', 'Draft pool', 'pool'],
   isSAQ() && ['#/vendor', 'truck', 'Vendor watch', 'vendor'],
   ['sec', 'Tracking'],
@@ -299,7 +303,7 @@ async function toggleNotif() {
 // ---------------------------------------------------------------- ROUTER
 const routes = {
   dashboard: pgDashboard, new: pgNew, tasks: () => pgList('action'), mine: () => pgList('mine'), pool: () => pgList('pool'),
-  vendor: () => pgList('vendor'), tickets: pgAll, t: pgTicket, aging: pgAging, master: pgMaster, process: pgProcess,
+  vendor: () => pgList('vendor'), pre: () => pgList('pre'), tickets: pgAll, t: pgTicket, aging: pgAging, master: pgMaster, process: pgProcess,
   insights: pgInsights, admin: pgAdmin, profile: pgProfile,
 };
 async function route() {
@@ -338,6 +342,7 @@ async function pgDashboard(pg) {
       ${isSAQ() ? kpi('Draft pool', c.pool, 'pool', 'info', 'Drafts waiting for an officer', '#/pool') : kpi('Open tickets', c.open, 'list', 'info', 'Across all sites', '#/tickets')}
       ${kpi('Overdue (all)', c.overdue, 'fire', 'bad', 'Past stage TAT', '#/tickets')}
       ${kpi('With vendor (Techno)', c.vendor, 'truck', 'vendor', 'Handover / LL signing', isSAQ() ? '#/vendor' : '')}
+      ${kpi('Renewal & ownership', c.pre, 'undo', 'legal', 'Cases before the agreement', '#/pre')}
       ${kpi('Completed', c.completed, 'check', 'ok', `${c.done_month} this month`, '#/master')}
     </div>
     <div class="grid g-dash">
@@ -350,7 +355,7 @@ async function pgDashboard(pg) {
           ${Object.keys(d.by_stage).length ? Object.entries(stages).filter(([k]) => d.by_stage[k]).map(([k, s]) => `<div class="hbar"><span class="lb" title="${esc(s.label)}">${esc(s.label)}</span><span class="tr"><i style="width:${d.by_stage[k] / maxStage * 100}%"></i></span><b>${d.by_stage[k]}</b></div>`).join('') : '<div class="muted small">No open tickets.</div>'}
         </div></div>
         <div class="card"><div class="card-h">${ic('radar', 'width=18')}<h3>Renewal radar</h3><span class="chip right">next 180 days</span></div><div class="card-b">
-          ${d.expiring.length ? d.expiring.map(x => `<div class="row" style="padding:6px 0;border-bottom:1px dashed var(--line);cursor:pointer" data-go="#/t/${x.id}"><div class="grow"><b>${esc(x.site_id)}</b> <span class="small muted">${esc(x.site_name)}</span><div class="tiny muted">Agreement ends ${fmtDate(x.agr_end)}</div></div><span class="chip ${x.days < 0 ? 'bad' : x.days < 60 ? 'warn' : 'info'}">${x.days < 0 ? 'Expired' : x.days + ' days'}</span></div>`).join('') : '<div class="muted small">No completed agreements expire in the next 6 months.</div>'}
+          ${d.expiring.length ? d.expiring.map(x => `<div class="row" style="padding:6px 0;border-bottom:1px dashed var(--line);cursor:pointer" data-go="#/t/${x.id}"><div class="grow"><b>${esc(x.site_id)}</b> <span class="small muted">${esc(x.site_name)}</span><div class="tiny muted">Agreement ends ${fmtDate(x.agr_end)}</div></div><span class="chip ${x.days < 0 ? 'bad' : x.days < 60 ? 'warn' : 'info'}">${x.days < 0 ? 'Expired' : x.days + ' days'}</span>${isSAQ() && !x.has_open ? `<button class="btn sm" data-renew="${esc(x.site_id)}" data-name="${esc(x.site_name)}" title="Open an agreement renewal case">${ic('undo')} Renew</button>` : x.has_open ? '<span class="chip vendor">In progress</span>' : ''}</div>`).join('') : '<div class="muted small">No completed agreements expire in the next 6 months.</div>'}
         </div></div>
         <div class="card"><div class="card-h">${ic('cal', 'width=18')}<h3>Upcoming holidays</h3><span class="small muted right">TAT skips these</span></div><div class="card-b">
           ${d.holidays.map(h => `<div class="row" style="padding:5px 0"><span class="chip">${fmtDate(h.date)}</span><span class="small">${esc(h.name)}</span></div>`).join('') || '<span class="muted small">None configured.</span>'}
@@ -359,6 +364,7 @@ async function pgDashboard(pg) {
     </div>`;
   bindRows(pg);
   $$('.kpi[data-go]', pg).forEach(el => el.onclick = () => location.hash = el.dataset.go);
+  $$('[data-renew]', pg).forEach(b => b.onclick = e => { e.stopPropagation(); S.prefill = { type: 'RENEWAL', site_id: b.dataset.renew, site_name: b.dataset.name }; location.hash = '#/new'; });
 }
 
 async function pgList(scope) {
@@ -368,14 +374,17 @@ async function pgList(scope) {
     mine: ['My requests', 'Management sheets you submitted and tickets you handle — tracked until handover to Legal.'],
     pool: ['Draft pool', 'Legal has submitted these drafts. Pick one up — you will handle it until the end of the process.'],
     vendor: ['Vendor watch · Techno', 'Agreements with the vendor for landlord signature. Log follow-ups and move them on when signed.'],
+    pre: ['Renewal & ownership change', 'Cases before the agreement process: LL offer & negotiation, document collection and the datasheet. Once the datasheet is created they move into the agreement process.'],
   };
   const d = await api('GET', `/api/tickets?scope=${scope}`);
   let list = d.tickets;
   if (scope === 'action') list.sort((a, b) => (a.days_left ?? 99) - (b.days_left ?? 99));
   pg.innerHTML = head(titles[scope][0], titles[scope][1], `<div class="search">${ic('search')}<input class="input" id="q" placeholder="Search site ID, name, ref…"></div>`) +
+    (scope === 'pre' && isSAQ() ? `<div class="row" style="margin-bottom:14px;gap:8px"><button class="btn primary" data-newcase="RENEWAL">${ic('plus')} New agreement renewal</button><button class="btn" data-newcase="OWNERSHIP">${ic('plus')} New ownership change</button></div>` : '') +
     (scope === 'vendor' ? `<div class="banner">${ic('truck')}<div>Techno has no login. The SAQ officer on each ticket records the handover, adds follow-up notes, and confirms when the landlord has signed (TAT 14 working days).</div></div>` : '') +
     `<div class="card" id="lst">${ticketTable(list, { action: true, empty: scope === 'pool' ? 'The pool is empty — no drafts waiting.' : 'Nothing here.' })}</div>`;
   bindRows(pg);
+  $$('[data-newcase]', pg).forEach(b => b.onclick = () => { S.prefill = { type: b.dataset.newcase }; location.hash = '#/new'; });
   $('#q').oninput = e => {
     const q = e.target.value.trim().toUpperCase();
     $('#lst').innerHTML = ticketTable(list.filter(t => !q || (t.site_id + t.site_name + t.ref).toUpperCase().includes(q)), { action: true });
@@ -414,16 +423,37 @@ async function pgAll(pg) {
 // ---------- New request
 async function pgNew(pg) {
   if (!isSAQ()) { pg.innerHTML = `<div class="err">Only SAQ officers can submit management sheets.</div>`; return; }
-  let flow = null;
+  const pre = S.prefill || {}; S.prefill = null;
+  let flow = pre.type || null;
+  const isCase = () => flow === 'RENEWAL' || flow === 'OWNERSHIP';
   const draw = () => {
-    pg.innerHTML = head('New request', 'Step 1: pick how the draft is prepared. Step 2: submit the management sheet details. Site details cannot be changed after submission.') + `
+    pg.innerHTML = head('New request', 'Step 1: pick the type of request. Step 2: fill in the details. Site details cannot be changed after submission.') + `
+    <div class="small muted" style="font-weight:700;margin:0 0 8px">Before the agreement — existing sites</div>
+    <div class="choice" style="margin-bottom:18px">
+      <button data-f="RENEWAL" class="${flow === 'RENEWAL' ? 'on' : ''}"><div class="num" style="background:var(--vendor)">${ic('undo')}</div><h3>Agreement Renewal</h3><div class="muted small">Renew an existing site agreement with the landlord.</div>
+        <ol><li>Contact LL & make the initial offer (consent letter)</li><li>LL accepts — or rejects → negotiate → finalize agreement & rental details</li><li>DOC runner collects documents</li><li>SAQ creates the datasheet → agreement process starts</li></ol></button>
+      <button data-f="OWNERSHIP" class="${flow === 'OWNERSHIP' ? 'on' : ''}"><div class="num" style="background:var(--legal)">${ic('user')}</div><h3>Ownership Change</h3><div class="muted small">The landlord sent a termination notice (new owner).</div>
+        <ol><li>LL termination notice → proceed with existing terms</li><li>DOC runner collects documents</li><li>If the new LL demands a rent revision → negotiate</li><li>SAQ creates the datasheet → agreement process starts</li></ol></button>
+    </div>
+    <div class="small muted" style="font-weight:700;margin:0 0 8px">Agreement process — management sheet ready</div>
     <div class="choice" style="margin-bottom:18px">
       <button data-f="LEGAL" class="${flow === 'LEGAL' ? 'on' : ''}"><div class="num">1</div><h3>Draft done by Legal</h3><div class="muted small">Legal drafts from your management sheet.</div>
         <ol><li>Send management sheet to Legal (24 h)</li><li>Legal creates draft (3 wd)</li><li>Draft pool → SAQ officer picks up</li><li>LL confirmation (10 wd) — rejection returns to Legal</li><li>Print → collect → sign → hand over to Legal</li></ol></button>
       <button data-f="LL" class="${flow === 'LL' ? 'on' : ''}"><div class="num">2</div><h3>Draft done by LL (Landlord)</h3><div class="muted small">Landlord provides the draft; Legal reviews it.</div>
         <ol><li>Get LL draft and pass to Legal</li><li>Legal reviews</li><li>SAQ passes reviewed draft back to LL</li><li>LL prints & reviews</li><li>Collect → sign → hand over to Legal</li></ol></button>
     </div>
-    ${flow ? `<div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>Management sheet — ${flow === 'LEGAL' ? 'Draft done by Legal' : 'Draft done by LL'}</h3></div><form class="card-b" id="nf">
+    ${isCase() ? `<div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>${flow === 'RENEWAL' ? 'Agreement renewal' : 'Ownership change'} — open case</h3></div><form class="card-b" id="cf">
+      <div class="form-grid">
+        <div class="field"><label>Site ID *</label><input class="input mono" name="site_id" required placeholder="e.g. CMB0123" style="text-transform:uppercase" value="${esc(pre.site_id || '')}"></div>
+        <div class="field"><label>Site name *</label><input class="input" name="site_name" required placeholder="e.g. Kollupitiya Rooftop" value="${esc(pre.site_name || '')}"></div>
+        <div class="field"><label>${flow === 'RENEWAL' ? 'Date LL was contacted' : 'Termination notice received date'} *</label><input class="input" type="date" name="opened_on" required value="${todayISO()}" max="${todayISO()}"></div>
+        <div class="field"><label>Handled by</label><div class="input" style="background:var(--bg2)">${esc(S.user.name)} (until the end of the process)</div></div>
+        <div class="field full"><label>Remarks (optional)</label><textarea class="input" name="remarks" placeholder="${flow === 'RENEWAL' ? 'Current agreement end date, offer details…' : 'New owner, notice details…'}"></textarea></div>
+      </div>
+      <div class="banner" style="margin:16px 0 0">${ic('clock')}<div>Agreement dates and monthly rent are entered at the <b>datasheet</b> step, which then sends the management sheet to Legal.</div></div>
+      <div id="nerr" style="margin-top:12px"></div>
+      <div class="row" style="margin-top:16px"><button class="btn primary right">${ic('check')} Open case</button></div>
+    </form></div>` : flow ? `<div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>Management sheet — ${flow === 'LEGAL' ? 'Draft done by Legal' : 'Draft done by LL'}</h3></div><form class="card-b" id="nf">
       <div class="form-grid">
         <div class="field"><label>Site ID *</label><input class="input mono" name="site_id" required placeholder="e.g. CMB0123" style="text-transform:uppercase"></div>
         <div class="field"><label>Site name *</label><input class="input" name="site_name" required placeholder="e.g. Kollupitiya Rooftop"></div>
@@ -439,6 +469,17 @@ async function pgNew(pg) {
     </form></div>` : `<div class="empty card">${ic('flow')}<div>Pick a process type above to continue.</div></div>`}`;
     $$('.choice button', pg).forEach(b => b.onclick = () => { flow = b.dataset.f; draw(); });
     if (!flow) return;
+    if (isCase()) {
+      const cf = $('#cf');
+      cf.onsubmit = async e => {
+        e.preventDefault();
+        const body = Object.fromEntries(new FormData(cf)); body.type = flow;
+        const btn = $('button.primary', cf); btn.disabled = true;
+        try { const r = await api('POST', '/api/cases', body); toast(`${r.ticket.ref} opened for ${r.ticket.site_id}`, 'ok'); location.hash = '#/t/' + r.ticket.id; }
+        catch (er) { $('#nerr').innerHTML = `<div class="err">${esc(er.message)}</div>`; btn.disabled = false; }
+      };
+      return;
+    }
     const f = $('#nf');
     const upd = async () => {
       const s = f.agr_start.value, e = f.agr_end.value;
@@ -478,7 +519,7 @@ async function pgTicket(pg, id) {
     if (p === 'SIGNING') { cls = signingStages.includes(t.stage) ? 'cur' : (t.sign_route && !signingStages.includes(t.stage) && (t.stage === 'LEGAL_HANDOVER' || t.status === 'COMPLETED')) ? 'done' : ''; }
     else if (p === 'COMPLETED') cls = t.status === 'COMPLETED' ? 'done' : '';
     else if (p === t.stage) cls = 'cur';
-    else if (doneStages.has(p) || p === 'MGMT_SHEET') cls = 'done';
+    else if (doneStages.has(p)) cls = 'done';
     if (cls === 'done' && p !== 'MGMT_SHEET' && p !== 'SIGNING' && p !== 'COMPLETED') {
       const idx = t.path.indexOf(p), curIdx = t.path.indexOf(signingStages.includes(t.stage) ? 'SIGNING' : t.stage);
       if (curIdx !== -1 && idx > curIdx) cls = ''; // looped back after rejection
@@ -490,7 +531,7 @@ async function pgTicket(pg, id) {
   const canComment = isAdmin() || S.user.dept === 'SAQ' || t.actions.length;
   pg.innerHTML = `
     <div class="row wrap" style="margin-bottom:14px"><a class="btn ghost sm" href="javascript:history.back()">${ic('back')} Back</a></div>
-    <div class="page-head"><div><div class="row" style="gap:8px"><span class="ref">${esc(t.ref)}</span><span class="chip ${t.flow === 'LL' ? 'accent' : 'legal'}">${esc(t.flow_label)}</span>${t.revisions ? `<span class="chip bad">${t.revisions}× LL rejected</span>` : ''}</div>
+    <div class="page-head"><div><div class="row" style="gap:8px"><span class="ref">${esc(t.ref)}</span>${caseChips(t)}${t.revisions ? `<span class="chip bad">${t.revisions}× LL rejected</span>` : ''}</div>
       <h2 style="margin-top:6px">${esc(t.site_id)} · ${esc(t.site_name)}</h2><p>${t.status === 'COMPLETED' ? `Completed on ${fmtDate(t.completed_on)} in <b>${t.total_age}</b> working days.` : `Open for <b>${t.total_age}</b> working days (${t.calendar_age} calendar days).`}</p></div>
       <div class="right row">${stageChip(t)}</div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-b"><div class="stepper">${steps}</div>${revertBar(t)}</div></div>
@@ -507,7 +548,14 @@ async function pgTicket(pg, id) {
             </div>
           </div>
           ${t.actions.length ? `<form id="actf" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
-            <div class="form-grid"><div class="field"><label>${t.stage === 'LEGAL_DRAFT' ? 'Draft submitted date' : t.stage === 'LEGAL_REVIEW' ? 'Review completed date' : 'Date completed'}</label><input class="input" type="date" name="date" value="${todayISO()}" max="${todayISO()}" min="${t.stage_started_on}"></div>
+            ${t.stage === 'PRE_DATASHEET' ? `<div class="small" style="font-weight:700;margin-bottom:10px">Datasheet — these details are locked once saved</div>
+            <div class="form-grid" style="margin-bottom:14px">
+              <div class="field"><label>Draft prepared by *</label><select class="input" name="flow" required><option value="">Choose…</option><option value="LEGAL">Draft done by Legal</option><option value="LL">Draft done by LL (Landlord)</option></select></div>
+              <div class="field"><label>Monthly rent (LKR)</label><input class="input" type="number" name="rent" min="0" step="0.01" placeholder="e.g. 45000"></div>
+              <div class="field"><label>Agreement start date *</label><input class="input" type="date" name="agr_start" required></div>
+              <div class="field"><label>Agreement end date *</label><input class="input" type="date" name="agr_end" required></div>
+            </div>` : ''}
+            <div class="form-grid"><div class="field"><label>${t.stage === 'LEGAL_DRAFT' ? 'Draft submitted date' : t.stage === 'LEGAL_REVIEW' ? 'Review completed date' : t.stage === 'PRE_DATASHEET' ? 'Datasheet date' : 'Date completed'}</label><input class="input" type="date" name="date" value="${todayISO()}" max="${todayISO()}" min="${t.stage_started_on}"></div>
             <div class="field"><label>Remarks <span class="faint">(required when rejecting)</span></label><input class="input" name="note" placeholder="Optional note…"></div></div>
             <div id="aerr" style="margin-top:10px"></div>
             <div class="row wrap" style="margin-top:14px;gap:8px">${t.actions.map(a => `<button type="button" class="btn ${a.style}" data-act="${a.key}" data-note="${a.needs_note ? 1 : 0}">${a.style === 'danger' ? ic('alert') : ic('check')} ${esc(a.label)}</button>`).join('')}</div>
@@ -520,8 +568,11 @@ async function pgTicket(pg, id) {
       </div>
       <div class="stack">
         <div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>Agreement details</h3><span class="chip right" title="Ticket details are locked after submission">🔒 Locked</span></div><div class="card-b">
-          <dl class="kv"><dt>Site ID</dt><dd class="mono">${esc(t.site_id)}</dd><dt>Site name</dt><dd>${esc(t.site_name)}</dd><dt>Agreement</dt><dd>${fmtDate(t.agr_start)} → ${fmtDate(t.agr_end)}</dd>
-          <dt>${t.flow === 'LEGAL' ? 'Mgmt sheet received' : 'LL draft received'}</dt><dd>${fmtDate(t.received_on)}</dd><dt>Requested by</dt><dd>${esc(t.created_by_name)}</dd><dt>Signing route</dt><dd>${t.sign_route === 'VENDOR' ? 'Via vendor (Techno)' : t.sign_route === 'DIRECT' ? 'Directly with LL' : '—'}</dd>
+          <dl class="kv"><dt>Site ID</dt><dd class="mono">${esc(t.site_id)}</dd><dt>Site name</dt><dd>${esc(t.site_name)}</dd><dt>Case type</dt><dd>${esc(t.case_label)}</dd>
+          <dt>Agreement</dt><dd>${t.agr_start ? `${fmtDate(t.agr_start)} → ${fmtDate(t.agr_end)}` : '<span class="muted">Set at the datasheet step</span>'}</dd>
+          ${t.monthly_rent != null ? `<dt>Monthly rent</dt><dd>LKR ${Number(t.monthly_rent).toLocaleString('en-LK', { minimumFractionDigits: 2 })}</dd>` : ''}
+          <dt>${t.pre_type === 'RENEWAL' ? 'LL contacted' : t.pre_type === 'OWNERSHIP' ? 'Termination notice' : t.flow === 'LEGAL' ? 'Mgmt sheet received' : 'LL draft received'}</dt><dd>${fmtDate(t.received_on)}</dd>
+          ${t.datasheet_on ? `<dt>Datasheet / mgmt sheet</dt><dd>${fmtDate(t.datasheet_on)}</dd>` : ''}<dt>Requested by</dt><dd>${esc(t.created_by_name)}</dd><dt>Signing route</dt><dd>${t.sign_route === 'VENDOR' ? 'Via vendor (Techno)' : t.sign_route === 'DIRECT' ? 'Directly with LL' : '—'}</dd>
           ${t.remarks ? `<dt>Remarks</dt><dd style="white-space:pre-wrap">${esc(t.remarks)}</dd>` : ''}</dl>
           ${isAdmin() && t.status === 'OPEN' && t.handler_id ? `<button class="btn sm" id="reasg" style="margin-top:14px">${ic('user')} Reassign officer</button>` : ''}
         </div></div>
@@ -536,7 +587,8 @@ async function pgTicket(pg, id) {
     if (b.dataset.note === '1' && !f.note.value.trim()) { $('#aerr').innerHTML = `<div class="err">Please enter the reason in Remarks.</div>`; f.note.focus(); return; }
     $$('[data-act]', pg).forEach(x => x.disabled = true);
     try {
-      const r = await api('POST', `/api/tickets/${t.id}/action`, { action: b.dataset.act, date: f.date.value, note: f.note.value });
+      const extra = f.flow ? { flow: f.flow.value, rent: f.rent.value, agr_start: f.agr_start.value, agr_end: f.agr_end.value } : {};
+      const r = await api('POST', `/api/tickets/${t.id}/action`, Object.assign({ action: b.dataset.act, date: f.date.value, note: f.note.value }, extra));
       if (r.ticket.status === 'COMPLETED') { confetti(); toast(`${r.ticket.site_id} completed and added to the master sheet 🎉`, 'ok'); }
       else toast(`Moved to: ${r.ticket.stage_label}`, 'ok');
       route();
@@ -603,8 +655,8 @@ async function pgMaster(pg) {
   const d = await api('GET', '/api/master');
   const draw = q => {
     const rows = d.rows.filter(r => !q || (r.site_id + r.site_name + r.ref).toUpperCase().includes(q));
-    return rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Site ID</th><th>Site name</th><th>Process</th><th>Agreement</th><th>Signing</th><th>SAQ officer</th><th>Completed</th><th>Working days</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td class="mono"><b>${esc(r.site_id)}</b><div class="ref">${esc(r.ref)}</div></td><td>${esc(r.site_name)}</td><td class="small">${esc(r.flow)}</td><td class="small">${fmtDate(r.agr_start)} → ${fmtDate(r.agr_end)}</td><td class="small">${esc(r.sign_route)}</td><td class="small">${esc(r.handler || '')}</td><td class="small">${fmtDate(r.completed_on)}</td><td><b>${r.working_days}</b>${r.revisions ? ` <span class="chip bad">${r.revisions}× rej</span>` : ''}</td></tr>`).join('')}
+    return rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Site ID</th><th>Site name</th><th>Case / process</th><th>Agreement</th><th>Rent</th><th>Signing</th><th>SAQ officer</th><th>Completed</th><th>Working days</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td class="mono"><b>${esc(r.site_id)}</b><div class="ref">${esc(r.ref)}</div></td><td>${esc(r.site_name)}</td><td class="small">${r.case_type !== 'New agreement' ? `<b>${esc(r.case_type)}</b><br>` : ''}${esc(r.flow)}</td><td class="small">${fmtDate(r.agr_start)} → ${fmtDate(r.agr_end)}</td><td class="small">${r.monthly_rent === '' ? '—' : 'LKR ' + Number(r.monthly_rent).toLocaleString('en-LK')}</td><td class="small">${esc(r.sign_route)}</td><td class="small">${esc(r.handler || '')}</td><td class="small">${fmtDate(r.completed_on)}</td><td><b>${r.working_days}</b>${r.revisions ? ` <span class="chip bad">${r.revisions}× rej</span>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : `<div class="empty">${ic('sheet')}<div>No completed agreements yet. Sites are added automatically when a ticket is handed over to Legal.</div></div>`;
   };
   pg.innerHTML = head('Agreement master sheet', `${d.rows.length} completed site agreements. Rows are added automatically when the whole process is complete.`,
@@ -623,6 +675,14 @@ async function pgProcess(pg) {
     return `<div class="node" ${extra}><span class="cnt ${n ? '' : 'z'}">${n}</span><div class="who" style="color:${w[1]}">${w[0]}</div><b>${esc(s.label)}</b><span class="tiny muted">TAT ${s.tat} wd</span></div>`; };
   const mg = `<div class="node"><div class="who" style="color:var(--brand)">SAQ officer</div><b>Management sheet to Legal</b><span class="tiny muted">within 24 h</span></div>`;
   pg.innerHTML = head('Process map', 'Live view of the block diagram — the badge on each step is the number of open tickets sitting there right now.', `<button class="btn" id="img">${ic('doc')} Original diagram</button>`) + `
+  <div class="small muted" style="font-weight:700;margin:0 0 8px">Before the agreement — existing sites</div>
+  <div class="card" style="margin-bottom:16px"><div class="card-b pmap">
+    <div class="lane"><div class="lane-l">Agreement renewal · LL accepts</div>${node('RN_CONTACT_LL')}${node('RN_COLLECT_DOC')}${node('PRE_DATASHEET')}<div class="node" style="border-style:dashed;border-color:var(--brand)"><b style="color:var(--brand)">→ Management sheet to Legal</b><span class="tiny muted">agreement process starts</span></div></div>
+    <div class="lane"><div class="lane-l">Agreement renewal · LL rejects</div><div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">LL rejects the offer</b></div>${node('RN_NEGOTIATE')}${node('RN_FINALIZE')}<div class="node" style="border-style:dashed"><b>→ joins at “Collect documents”</b></div></div>
+    <div class="lane"><div class="lane-l">Ownership change</div><div class="node" style="border-style:dashed"><b>LL sends termination notice</b><span class="tiny muted">case opened</span></div>${node('OC_PROCEED')}${node('OC_COLLECT_DOC')}${node('PRE_DATASHEET')}<div class="node" style="border-style:dashed;border-color:var(--brand)"><b style="color:var(--brand)">→ Management sheet to Legal</b></div></div>
+    <div class="lane"><div class="lane-l">Ownership · rent revision</div><div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">New LL demands rent revision</b></div>${node('OC_NEGOTIATE')}<div class="node" style="border-style:dashed"><b>→ joins at “Create datasheet”</b></div></div>
+  </div></div>
+  <div class="small muted" style="font-weight:700;margin:0 0 8px">Agreement process</div>
   <div class="card"><div class="card-b pmap">
     <div class="lane"><div class="lane-l">1 · Draft done by LL</div>${mg}${['LL_DRAFT_TO_LEGAL', 'LEGAL_REVIEW', 'PASS_TO_LL', 'LL_PRINT_REVIEW'].map(k => node(k)).join('')}<div class="node" style="border-style:dashed"><b>→ joins at “Collect printed agreement”</b></div></div>
     <div class="lane"><div class="lane-l">2 · Draft done by Legal</div>${mg}${['LEGAL_DRAFT', 'DRAFT_POOL', 'LL_CONFIRM', 'PRINT_REQUEST'].map(k => node(k)).join('')}<div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">LL rejected draft</b><span class="tiny muted">→ back to Legal draft</span></div></div>
@@ -637,7 +697,10 @@ async function pgProcess(pg) {
       • The SAQ officer who picks it from the pool <b>handles it to the end</b>.<br>
       • Print request, collecting printed copies and collecting signed copies are <b>runner-only</b> (Yasiru).<br>
       • Signing directly with the LL can be done by <b>any SAQ team member</b>.<br>
-      • Legal is <b>read-only</b> except for its own draft / review steps.</div></div>
+      • Legal is <b>read-only</b> except for its own draft / review steps.<br>
+      • <b>Renewal / ownership change</b> cases are handled to the end by the SAQ officer who opens them; documents are collected by the <b>DOC runner</b>.<br>
+      • The <b>datasheet</b> step records the agreement dates and rent, then sends the management sheet to Legal the same day. After Legal's draft, the ticket goes straight back to that officer (no pool).<br>
+      • The person who did the last step (or the admin) can <b>revert</b> it, with a reason.</div></div>
     <div class="card"><div class="card-h"><h3>Working-day calculator</h3></div><div class="card-b"><div class="form-grid"><div class="field"><label>Start date</label><input class="input" type="date" id="cf" value="${todayISO()}"></div><div class="field"><label>Working days</label><input class="input" type="number" id="cn" value="10" min="0" max="365"></div></div><div class="banner" id="cr" style="margin:14px 0 0">…</div><div id="mini" style="margin-top:14px"></div></div></div>
   </div>`;
   $('#img').onclick = showFlowImage;
@@ -661,7 +724,7 @@ async function pgInsights(pg) {
   const k = d.kpi;
   pg.innerHTML = head('Insights', 'Process performance across every ticket — admin only.', `<button class="btn" id="dlx">${ic('down')} Full export (Excel)</button>`) + `
   <div class="kpis">
-    ${kpi('Total tickets', k.total, 'list', 'info', `${k.legal_flow} Legal-draft · ${k.ll_flow} LL-draft`)}
+    ${kpi('Total tickets', k.total, 'list', 'info', `${k.legal_flow} Legal-draft · ${k.ll_flow} LL-draft · ${k.renewals} renewal · ${k.ownership} ownership`)}
     ${kpi('Open', k.open, 'clock', 'brand', `${k.overdue} overdue`)}
     ${kpi('Completed', k.completed, 'check', 'ok', `${k.vendor_route} via vendor · ${k.direct_route} direct`)}
     ${kpi('Avg cycle time', k.avg_cycle ?? '—', 'chart', 'accent', k.best_cycle != null ? `working days · best ${k.best_cycle}` : 'working days')}

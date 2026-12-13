@@ -15,7 +15,7 @@ It is set up the same way as HUTCH BO:
 
 ### 1. Database (Supabase, free tier)
 1. At supabase.com, create a **new project**. Singapore is the closest region to Sri Lanka. All tables are prefixed `sam_`, so an existing project works too.
-2. Go to **SQL Editor → New query**, paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
+2. Go to **SQL Editor → New query**, paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. Then do the same with [`supabase/002_renewal_ownership.sql`](supabase/002_renewal_ownership.sql), which adds Agreement Renewal and Ownership Change.
 3. Go to **Authentication → Sign In / Providers → Email** and turn **Confirm email** OFF.
 4. Go to **Project Settings → API** and copy the **Project URL** and the **anon public** key.
 
@@ -38,6 +38,13 @@ It is set up the same way as HUTCH BO:
 People sign up with their email address and choose their department. Ticket details are locked once a ticket is submitted, and users can only edit their own profile. Every change goes through a database function that checks the caller's department and role, so the browser cannot write to the tables directly.
 
 ## Workflow (from the block diagram)
+
+**Before the agreement (existing sites).** The SAQ officer who opens the case handles it to the end. Documents are collected by the DOC runner.
+* **Agreement Renewal:** contact the LL and make the initial offer (consent letter). If the LL accepts, go straight to collecting documents. If the LL rejects, negotiate, then finalize the agreement and rental details, then collect documents. Finally, create the datasheet.
+* **Ownership Change:** the LL sends a termination notice and the case proceeds with the existing terms. Collect documents; if the new LL demands a rent revision, negotiate first. Finally, create the datasheet.
+* **Create datasheet:** records the agreement dates, monthly rent and how the draft is prepared. This sends the management sheet to Legal the same day and starts the process below. After Legal's draft, the ticket goes straight back to the same officer, not the pool.
+
+The TATs for these steps are defaults (contact 5, negotiation 10, finalize 3, documents 3, proceed 3, datasheet 2 working days), because the diagram doesn't give them. The admin can change them under *Admin settings*.
 
 **2. Draft done by Legal:** management sheet to Legal (24 h) → Legal draft (3 wd) → **SAQ draft pool** → the officer who picks it up handles it to the end → LL confirmation (10 wd; if the LL rejects, it goes back to Legal and then returns to the same officer) → request Legal to print (runner, 1 wd) → collect the printed copy (runner, 2 wd) → **either** vendor handover (2 wd) → LL signs via Techno (14 wd) → collect the signed copy (runner, 1 wd) **or** sign directly with the LL (any SAQ member, 14 wd) → hand over to Legal (2 wd) → **master sheet** (Excel download for SAQ).
 

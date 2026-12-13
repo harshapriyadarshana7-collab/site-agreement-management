@@ -8,6 +8,17 @@ window.SAM = window.SAM || {};
   // ------------------------------------------------------------------ workflow (from the block diagram)
   // role: LEGAL = Legal dept, HANDLER = SAQ officer owning the ticket, RUNNER = Yasiru, SAQ_ANY = any SAQ member
   const STAGES = {
+    // Pre-agreement: Agreement Renewal
+    RN_CONTACT_LL: { label: 'Contact LL & initial offer (consent letter)', role: 'HANDLER', tat: 5, hint: 'Contact the landlord and make the initial offer to obtain the consent letter.' },
+    RN_NEGOTIATE: { label: 'Negotiation between LL and SAQ', role: 'HANDLER', tat: 10, hint: 'The landlord rejected the initial offer. Negotiate the terms.' },
+    RN_FINALIZE: { label: 'Finalize agreement & rental details', role: 'HANDLER', tat: 3, hint: 'Agree the final agreement and rental details with the landlord.' },
+    RN_COLLECT_DOC: { label: 'Collect documents (DOC runner)', role: 'RUNNER', tat: 3, hint: 'The SAQ document runner collects the landlord documents.' },
+    // Pre-agreement: Ownership Change
+    OC_PROCEED: { label: 'Termination notice - proceed with existing terms', role: 'HANDLER', tat: 3, hint: 'The landlord sent a termination notice (ownership change). Proceed with the existing terms.' },
+    OC_COLLECT_DOC: { label: 'Collect documents (DOC runner)', role: 'RUNNER', tat: 3, hint: 'Collect the new landlord documents. If the new LL demands a rent revision, send it to negotiation.' },
+    OC_NEGOTIATE: { label: 'Negotiation with new LL (rent revision)', role: 'HANDLER', tat: 10, hint: 'The new landlord demands a rent revision. Negotiate the terms.' },
+    // both pre-agreement cases end here, then the agreement process starts
+    PRE_DATASHEET: { label: 'Create datasheet', role: 'HANDLER', tat: 2, hint: 'Record the agreement dates and rent, and choose how the draft is prepared. This opens the agreement process.' },
     LEGAL_DRAFT: { label: 'Legal to create draft agreement', role: 'LEGAL', tat: 3, hint: 'Legal prepares the draft from the management sheet and submits the draft date.' },
     DRAFT_POOL: { label: 'Agreement received - SAQ pool', role: 'SAQ_ANY', tat: 1, hint: 'Draft is in the SAQ pool. The SAQ officer who picks it handles it until the end.' },
     LL_CONFIRM: { label: 'Draft confirmation with Landlord', role: 'HANDLER', tat: 10, hint: 'Confirm the draft with the landlord. If the landlord rejects, it goes back to Legal.' },
@@ -26,6 +37,16 @@ window.SAM = window.SAM || {};
   };
   // stage -> [action, label, next stage, button style, needs a note]
   const ACTIONS = {
+    RN_CONTACT_LL: [['rn_accept', 'LL accepted the offer', 'RN_COLLECT_DOC', 'primary', false],
+      ['rn_reject', 'LL rejected - go to negotiation', 'RN_NEGOTIATE', 'danger', true]],
+    RN_NEGOTIATE: [['rn_negotiated', 'Negotiation concluded', 'RN_FINALIZE', 'primary', false]],
+    RN_FINALIZE: [['rn_finalized', 'Agreement & rental details finalized', 'RN_COLLECT_DOC', 'primary', false]],
+    RN_COLLECT_DOC: [['docs_collected', 'Documents collected', 'PRE_DATASHEET', 'primary', false]],
+    OC_PROCEED: [['oc_proceed', 'Proceeding with existing terms', 'OC_COLLECT_DOC', 'primary', false]],
+    OC_COLLECT_DOC: [['oc_docs_collected', 'Documents collected', 'PRE_DATASHEET', 'primary', false],
+      ['oc_rent_revision', 'New LL demands rent revision', 'OC_NEGOTIATE', 'danger', true]],
+    OC_NEGOTIATE: [['oc_negotiated', 'Negotiation with new LL concluded', 'PRE_DATASHEET', 'primary', false]],
+    PRE_DATASHEET: [['datasheet_done', 'Datasheet created - open agreement process', 'MAIN', 'success', false]],
     LEGAL_DRAFT: [['submit_draft', 'Submit draft (draft submitted date)', 'DRAFT_POOL', 'primary', false]],
     DRAFT_POOL: [['claim', 'Pick from pool & handle', 'LL_CONFIRM', 'primary', false]],
     LL_CONFIRM: [['ll_accept', 'Landlord confirmed the draft', 'PRINT_REQUEST', 'primary', false],
@@ -49,8 +70,24 @@ window.SAM = window.SAM || {};
     LEGAL: ['MGMT_SHEET', 'LEGAL_DRAFT', 'DRAFT_POOL', 'LL_CONFIRM', 'PRINT_REQUEST', 'COLLECT_PRINTED', 'SIGNING', 'LEGAL_HANDOVER', 'COMPLETED'],
     LL: ['MGMT_SHEET', 'LL_DRAFT_TO_LEGAL', 'LEGAL_REVIEW', 'PASS_TO_LL', 'LL_PRINT_REVIEW', 'COLLECT_PRINTED', 'SIGNING', 'LEGAL_HANDOVER', 'COMPLETED'],
   };
+  const CASES = { NEW: 'New agreement', RENEWAL: 'Agreement renewal', OWNERSHIP: 'Ownership change' };
+  const PRE_STAGES = ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'OC_PROCEED', 'OC_COLLECT_DOC', 'OC_NEGOTIATE', 'PRE_DATASHEET'];
+  const OPTIONAL_PRE = ['RN_NEGOTIATE', 'RN_FINALIZE', 'OC_NEGOTIATE'];   // only shown on the roadmap when the case went that way
+  const PRE_PATHS = {
+    RENEWAL: ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'PRE_DATASHEET'],
+    OWNERSHIP: ['OC_PROCEED', 'OC_COLLECT_DOC', 'OC_NEGOTIATE', 'PRE_DATASHEET'],
+  };
   const ADMIN_EMAIL = 'harshap@hutchison.lk';
   const MGMT_LABEL = 'Management sheet sent to Legal';
+  function pathFor(t) {
+    const main = PATHS[t.flow || 'LEGAL'];
+    if (!t.pre_type) return main;
+    const seen = new Set(db().runs.filter(r => r.ticket_id === t.id).map(r => r.stage));
+    // the officer already owns the case, so Legal's draft comes straight back to them (no draft pool)
+    return PRE_PATHS[t.pre_type].filter(s => !OPTIONAL_PRE.includes(s) || seen.has(s) || t.stage === s)
+      .concat(main.filter(s => s !== 'DRAFT_POOL' || seen.has(s)));
+  }
+  const caseLabel = t => t.pre_type ? CASES[t.pre_type] + (t.flow ? ' · ' + FLOWS[t.flow] : '') : FLOWS[t.flow];
 
   // ------------------------------------------------------------------ working-day calendar (dates are 'YYYY-MM-DD')
   const todayISO = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Colombo' }).format(new Date());
@@ -92,7 +129,8 @@ window.SAM = window.SAM || {};
     const run = t.status === 'OPEN' ? openRun(t.id) : null;
     const end = t.completed_on || today;
     const d = Object.assign({}, t, {
-      flow_label: FLOWS[t.flow], created_by_name: userName(t.created_by), handler_name: userName(t.handler_id),
+      flow_label: caseLabel(t), case_type: t.pre_type || 'NEW', case_label: CASES[t.pre_type || 'NEW'],
+      in_pre: PRE_STAGES.includes(t.stage), created_by_name: userName(t.created_by), handler_name: userName(t.handler_id),
       stage_label: STAGES[t.stage].label, stage_role: STAGES[t.stage].role,
       total_age: wdBetween(t.received_on, end), calendar_age: calDays(t.received_on, end),
     });
@@ -115,12 +153,12 @@ window.SAM = window.SAM || {};
         const act = (ACTIONS[last.stage] || []).find(a => a[0] === last.outcome);
         d.revert = {
           run_id: last.id, stage: last.stage, stage_label: STAGES[last.stage].label, ended_on: last.ended_on,
-          label: last.outcome === 'submit_draft' && t.stage === 'LL_CONFIRM' ? 'Revised draft submitted' : (act ? act[1] : last.outcome),
+          label: act ? act[1] : last.outcome,
           actor_name: userName(last.actor_id), can: !!M.me && (isAdmin(M.me) || last.actor_id === M.me.id),
         };
       }
       d.stage_hint = STAGES[t.stage].hint;
-      d.path = PATHS[t.flow];
+      d.path = pathFor(t);
     }
     return d;
   }
@@ -151,6 +189,7 @@ window.SAM = window.SAM || {};
       const rmap = {}; runsOf(t.id).forEach(r => { rmap[r.stage] = r.ended_on; });
       return {
         id: t.id, ref: t.ref, site_id: t.site_id, site_name: t.site_name, flow: FLOWS[t.flow], agr_start: t.agr_start, agr_end: t.agr_end,
+        case_type: CASES[t.pre_type || 'NEW'], monthly_rent: t.monthly_rent == null ? '' : +t.monthly_rent, datasheet_on: t.datasheet_on || '',
         received_on: t.received_on, draft_on: rmap.LEGAL_DRAFT || rmap.LEGAL_REVIEW || null,
         sign_route: t.sign_route === 'VENDOR' ? 'Vendor (Techno)' : t.sign_route === 'DIRECT' ? 'Direct with LL' : '',
         handler: userName(t.handler_id), requested_by: userName(t.created_by), revisions: t.revisions,
@@ -172,19 +211,19 @@ window.SAM = window.SAM || {};
   }
   M.downloadMaster = function () {
     if (!isSAQ(M.me)) throw new Error('Only SAQ team members can download the master sheet.');
-    const head = ['Ticket Ref', 'Site ID', 'Site Name', 'Process', 'Agreement Start', 'Agreement End', 'Mgmt Sheet / Draft Received',
-      'Draft / Review Date', 'Signing Route', 'SAQ Handler', 'Requested By', 'LL Rejections', 'Completed On', 'Total Working Days'];
-    const rows = masterRows().map(r => [r.ref, r.site_id, r.site_name, r.flow, r.agr_start, r.agr_end, r.received_on, r.draft_on || '',
-      r.sign_route, r.handler || '', r.requested_by || '', r.revisions, r.completed_on, r.working_days]);
+    const head = ['Ticket Ref', 'Site ID', 'Site Name', 'Case Type', 'Process', 'Agreement Start', 'Agreement End', 'Monthly Rent',
+      'Case Opened / Sheet Received', 'Datasheet Date', 'Draft / Review Date', 'Signing Route', 'SAQ Handler', 'Requested By', 'LL Rejections', 'Completed On', 'Total Working Days'];
+    const rows = masterRows().map(r => [r.ref, r.site_id, r.site_name, r.case_type, r.flow, r.agr_start, r.agr_end, r.monthly_rent, r.received_on, r.datasheet_on,
+      r.draft_on || '', r.sign_route, r.handler || '', r.requested_by || '', r.revisions, r.completed_on, r.working_days]);
     saveXlsx([['Agreement Master', [['Site Agreement Management - Agreement Master Sheet'], [`Generated ${todayISO()} (Asia/Colombo) by ${M.me.name}`], [], head, ...rows],
-      [16, 12, 28, 24, 15, 15, 18, 16, 18, 22, 22, 12, 15, 14]]], `Agreement_Master_${todayISO()}.xlsx`);
+      [16, 12, 28, 18, 24, 15, 15, 13, 18, 14, 16, 18, 22, 22, 12, 15, 14]]], `Agreement_Master_${todayISO()}.xlsx`);
   };
   M.downloadFull = function () {
     if (!isAdmin(M.me)) throw new Error('Admin only.');
-    const t = db().tickets.slice().sort((a, b) => a.id - b.id).map(x => { const d = ticketDict(x); return [d.ref, d.flow_label, d.site_id, d.site_name, d.agr_start, d.agr_end, d.received_on, d.stage_label, d.status, d.handler_name || '', d.created_by_name || '', d.revisions, d.total_age, d.completed_on || '']; });
+    const t = db().tickets.slice().sort((a, b) => a.id - b.id).map(x => { const d = ticketDict(x); return [d.ref, d.case_label, d.flow ? FLOWS[d.flow] : '', d.site_id, d.site_name, d.agr_start || '', d.agr_end || '', d.monthly_rent == null ? '' : +d.monthly_rent, d.received_on, d.datasheet_on || '', d.stage_label, d.status, d.handler_name || '', d.created_by_name || '', d.revisions, d.total_age, d.completed_on || '']; });
     const r = db().runs.slice().sort((a, b) => a.id - b.id).map(x => { const tk = db().tickets.find(y => y.id === x.ticket_id) || {}; return [tk.ref, STAGES[x.stage] ? STAGES[x.stage].label : MGMT_LABEL, x.started_on, x.due_on, x.tat, x.ended_on || '', x.elapsed == null ? '' : x.elapsed, x.on_time == null ? '' : (x.on_time ? 'Yes' : 'No'), userName(x.actor_id) || '', x.outcome || '']; });
     saveXlsx([
-      ['Tickets', [['Ref', 'Process', 'Site ID', 'Site Name', 'Agr Start', 'Agr End', 'Received', 'Stage', 'Status', 'Handler', 'Requested By', 'LL Rejections', 'Working-day age', 'Completed On'], ...t], Array(14).fill(18)],
+      ['Tickets', [['Ref', 'Case Type', 'Process', 'Site ID', 'Site Name', 'Agr Start', 'Agr End', 'Monthly Rent', 'Opened / Received', 'Datasheet Date', 'Stage', 'Status', 'Handler', 'Requested By', 'LL Rejections', 'Working-day age', 'Completed On'], ...t], Array(17).fill(18)],
       ['Stage Log', [['Ref', 'Stage', 'Started', 'Due', 'TAT (wd)', 'Ended', 'Elapsed (wd)', 'On time', 'Done by', 'Outcome'], ...r], Array(10).fill(18)],
     ], `SAM_Full_Export_${todayISO()}.xlsx`);
   };
@@ -280,6 +319,34 @@ window.SAM = window.SAM || {};
         await M.refresh();
         return { ticket: ticketDict(db().tickets.find(x => x.id === +id), true) };
       }
+      case R === 'POST cases': {   // Agreement Renewal / Ownership Change (pre-agreement)
+        need();
+        if (!isSAQ(M.me)) err('Only SAQ officers can open renewal or ownership-change cases.', 403);
+        const f = {
+          type: String(body.type || '').toUpperCase(), site_id: String(body.site_id || '').trim().toUpperCase(), site_name: String(body.site_name || '').trim(),
+          opened_on: body.opened_on || todayISO(), remarks: String(body.remarks || '').trim().slice(0, 1000),
+        };
+        if (!['RENEWAL', 'OWNERSHIP'].includes(f.type)) err('Select Agreement Renewal or Ownership Change.');
+        if (!f.site_id || !f.site_name) err('Site ID and Site Name are required.');
+        if (!validDate(f.opened_on) || f.opened_on > todayISO()) err('The date cannot be in the future.');
+        const dup = db().tickets.find(t => t.site_id === f.site_id && t.status === 'OPEN');
+        if (dup) err(`Site ${f.site_id} already has an open ticket (${dup.ref}).`, 409);
+        const id = await B.call('create_case', f);
+        await M.refresh();
+        return { ticket: ticketDict(db().tickets.find(x => x.id === +id), true) };
+      }
+      case R === 'POST tickets/:id/action' && body.action === 'datasheet_done': {
+        need();
+        const f = { id: +p[1], date: body.date || todayISO(), flow: String(body.flow || '').toUpperCase(), agr_start: body.agr_start, agr_end: body.agr_end,
+          rent: body.rent === '' || body.rent == null ? null : Number(body.rent), note: String(body.note || '').trim().slice(0, 2000) };
+        if (!FLOWS[f.flow]) err('Choose how the draft is prepared (Legal or LL).');
+        if (!validDate(f.agr_start) || !validDate(f.agr_end)) err('Agreement start and end dates are required.');
+        if (f.agr_end <= f.agr_start) err('Agreement end date must be after the start date.');
+        if (f.rent !== null && (isNaN(f.rent) || f.rent < 0)) err('Monthly rent must be a positive number.');
+        await B.call('complete_datasheet', f);
+        await M.refresh();
+        return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
+      }
       case R === 'POST tickets/:id/action': {
         need();
         await B.call('ticket_action', { id: +p[1], action: body.action, date: body.date || todayISO(), note: String(body.note || '').trim().slice(0, 2000) });
@@ -354,6 +421,7 @@ window.SAM = window.SAM || {};
       if (scope === 'open' && t.status !== 'OPEN') return false;
       if (scope === 'vendor' && !['VENDOR_HANDOVER', 'VENDOR_SIGNING'].includes(t.stage)) return false;
       if (scope === 'completed' && t.status !== 'COMPLETED') return false;
+      if (scope === 'pre' && !PRE_STAGES.includes(t.stage)) return false;
       if (qs && !(t.site_id + t.site_name + t.ref).toUpperCase().includes(qs)) return false;
       return true;
     }).map(t => Object.assign(ticketDict(t), { can_act: t.status === 'OPEN' && canAct(u, t, t.stage) }));
@@ -367,13 +435,14 @@ window.SAM = window.SAM || {};
     const mine = open.filter(d => d.handler_id === u.id || d.created_by === u.id);
     const action = rows.filter(t => t.status === 'OPEN' && canAct(u, t, t.stage)).map(t => ticketDict(t));
     const by_stage = {}; open.forEach(d => { by_stage[d.stage] = (by_stage[d.stage] || 0) + 1; });
-    const expiring = rows.filter(t => t.status === 'COMPLETED').map(t => ({ id: t.id, ref: t.ref, site_id: t.site_id, site_name: t.site_name, agr_end: t.agr_end, days: calDays(today, t.agr_end) }))
+    const expiring = rows.filter(t => t.status === 'COMPLETED').map(t => ({ id: t.id, ref: t.ref, site_id: t.site_id, site_name: t.site_name, agr_end: t.agr_end, days: calDays(today, t.agr_end), has_open: rows.some(o => o.site_id === t.site_id && o.status === 'OPEN') }))
       .filter(x => x.days <= 180).sort((a, b) => a.days - b.days);
     return {
       counts: {
         open: open.length, mine: mine.length, action: action.length, pool: open.filter(d => d.stage === 'DRAFT_POOL').length,
         overdue: open.filter(d => d.overdue).length, my_overdue: action.filter(d => d.overdue).length,
         vendor: open.filter(d => ['VENDOR_HANDOVER', 'VENDOR_SIGNING'].includes(d.stage)).length,
+        pre: open.filter(d => PRE_STAGES.includes(d.stage)).length,
         completed: rows.filter(t => t.status === 'COMPLETED').length,
         done_month: rows.filter(t => t.completed_on && t.completed_on.slice(0, 7) === today.slice(0, 7)).length,
       },
@@ -425,6 +494,7 @@ window.SAM = window.SAM || {};
         on_time: fin.length ? Math.round(100 * fin.filter(r => r.on_time).length / fin.length) : null,
         rejections: tickets.reduce((s, t) => s + (t.revisions || 0), 0),
         legal_flow: tickets.filter(t => t.flow === 'LEGAL').length, ll_flow: tickets.filter(t => t.flow === 'LL').length,
+        renewals: tickets.filter(t => t.pre_type === 'RENEWAL').length, ownership: tickets.filter(t => t.pre_type === 'OWNERSHIP').length,
         vendor_route: tickets.filter(t => t.sign_route === 'VENDOR').length, direct_route: tickets.filter(t => t.sign_route === 'DIRECT').length,
       },
       stages, months: Object.keys(months).sort().slice(-12).map(k => Object.assign({ month: k }, months[k])),
@@ -432,5 +502,5 @@ window.SAM = window.SAM || {};
     };
   }
 
-  Object.assign(M, { STAGES, ACTIONS, FLOWS, ADMIN_EMAIL, todayISO, addWd, wdBetween, isWd, tatFor, canAct, validDate, isAdmin, setHolidays: list => { HOL = new Set(list); } });
+  Object.assign(M, { STAGES, ACTIONS, FLOWS, CASES, PRE_STAGES, ADMIN_EMAIL, todayISO, addWd, wdBetween, isWd, tatFor, canAct, validDate, isAdmin, setHolidays: list => { HOL = new Set(list); } });
 })(window.SAM);
