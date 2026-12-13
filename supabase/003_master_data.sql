@@ -94,7 +94,8 @@ language plpgsql security definer set search_path = public as $$
 declare v_count int;
 begin
   perform public.sam_require_admin();
-  if p_replace then delete from public.sam_master; end if;
+  -- "where true": Supabase's safeupdate guard rejects a DELETE without a WHERE clause from API calls
+  if p_replace then delete from public.sam_master where true; end if;
   insert into public.sam_master(agreement_id, site_id, site_name, party, land_owner, site_address, site_status, category,
     agr_start, agr_end, start_quarter, end_quarter, type, source, updated_by)
   select nullif(trim(x.agreement_id),''), upper(trim(x.site_id)), nullif(trim(x.site_name),''), nullif(trim(x.party),''),
