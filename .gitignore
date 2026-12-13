@@ -1,3 +1,7 @@
 .env
 .claude/
 __pycache__/
+*.xlsx
+*.xls
+*.csv
+backups/
