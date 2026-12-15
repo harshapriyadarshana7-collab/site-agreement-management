@@ -5,3 +5,5 @@ __pycache__/
 *.xls
 *.csv
 backups/
+*.xlsm
+*.pdf
