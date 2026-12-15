@@ -44,7 +44,7 @@ window.SAM = window.SAM || {};
   const load = () => {
     try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
     if (!S) { S = fresh(); save(); }
-    S.master = S.master || []; S.seq.m = S.seq.m || 0;
+    S.master = S.master || []; S.seq.m = S.seq.m || 0; S.renewal = S.renewal || {}; S.finance = S.finance || {};
   };
   // quarter label as in the master workbook: 2023 and earlier -> "≤23-Qn", later -> "YY-Qn"
   const quarter = d => { if (!d) return null; const y = +d.slice(0, 4), q = Math.floor((+d.slice(5, 7) - 1) / 3) + 1; return y <= 2023 ? `≤23-Q${q}` : `${String(y % 100).padStart(2, '0')}-Q${q}`; };
@@ -112,13 +112,13 @@ window.SAM = window.SAM || {};
     create_case(a) {   // Agreement Renewal / Ownership Change - the SAQ officer who opens it handles it to the end
       const u = me(); if (!['SAQ', 'ADMIN'].includes(u.dept)) fail('Only SAQ officers can open renewal or ownership-change cases.');
       if (S.tickets.some(t => t.site_id === a.site_id && t.status === 'OPEN')) fail(`Site ${a.site_id} already has an open ticket.`);
-      const today = M.todayISO(), first = a.type === 'RENEWAL' ? 'RN_CONTACT_LL' : 'OC_PROCEED';
+      const today = M.todayISO(), first = M.caseStart(a.type);
       const t = { id: ++S.seq.t, ref: nextRef(), pre_type: a.type, monthly_rent: null, datasheet_on: null, flow: null, site_id: a.site_id, site_name: a.site_name,
         agr_start: null, agr_end: null, received_on: a.opened_on, remarks: a.remarks, created_by: u.id, handler_id: u.id, stage: first, site_info: a.site_info || null,
         sign_route: null, vendor: null, revisions: 0, status: 'OPEN', created_at: now(), completed_on: null };
       S.tickets.push(t);
       openRun(t.id, first, a.opened_on, u.id);
-      ev(t.id, 'created', a.type === 'RENEWAL' ? 'Agreement renewal case opened' : 'Ownership change case opened - LL termination notice received', a.remarks, first, a.opened_on);
+      ev(t.id, 'created', { RENEWAL: 'Agreement renewal case opened', NEW_SITE: 'New site case opened' }[a.type] || 'Ownership change case opened - LL termination notice received', a.remarks, first, a.opened_on);
       return t.id;
     },
     complete_datasheet(a) {
@@ -130,13 +130,52 @@ window.SAM = window.SAM || {};
       const run = S.runs.filter(r => r.ticket_id === t.id && !r.ended_on).pop();
       if (run && d < run.started_on) fail(`Date cannot be before this stage started (${run.started_on}).`);
       Object.assign(run, { ended_on: d, elapsed: M.wdBetween(run.started_on, d), on_time: d <= run.due_on, actor_id: u.id, outcome: 'datasheet_done' });
-      Object.assign(t, { flow: a.flow, agr_start: a.agr_start, agr_end: a.agr_end, monthly_rent: a.rent, datasheet_on: d });
-      // the datasheet is the management sheet: it goes to Legal the same day
-      S.runs.push({ id: ++S.seq.r, ticket_id: t.id, stage: 'MGMT_SHEET', started_on: d, due_on: M.addWd(d, 1), tat: 1, ended_on: d, elapsed: 0, on_time: true, actor_id: u.id, owner_id: u.id, outcome: 'submitted' });
-      t.stage = a.flow === 'LEGAL' ? 'LEGAL_DRAFT' : 'LL_DRAFT_TO_LEGAL';
-      openRun(t.id, t.stage, d, ownerFor(t.handler_id, t.stage));
-      ev(t.id, 'action', `Datasheet created - ${M.FLOWS[a.flow]} (management sheet to Legal)`, a.note, 'PRE_DATASHEET', d);
+      Object.assign(t, { flow: a.flow, agr_start: a.agr_start, agr_end: a.agr_end, monthly_rent: a.rent, datasheet_on: d, datasheet: a.data || null, stage: 'PRE_APPROVAL' });
+      openRun(t.id, 'PRE_APPROVAL', d, t.handler_id);
+      ev(t.id, 'action', 'Datasheet created - sent for management approval', a.note, 'PRE_DATASHEET', d);
       return t.id;
+    },
+    pre_approval(a) {   // management approval is by email; the SAQ officer records the outcome
+      const u = me(), t = S.tickets.find(x => x.id === a.id); if (!t) fail('Ticket not found.');
+      if (t.stage !== 'PRE_APPROVAL' || t.status !== 'OPEN') fail('This ticket is not waiting for management approval.');
+      if (!M.canAct(u, t, t.stage)) fail('Only the SAQ officer handling this case can record the approval.');
+      if (!a.approved && !a.note) fail('Please enter why it was not approved.');
+      const today = M.todayISO(), d = a.date || today; if (d > today) fail('Date cannot be in the future.');
+      const run = S.runs.filter(r => r.ticket_id === t.id && !r.ended_on).pop();
+      if (run && d < run.started_on) fail(`Date cannot be before this stage started (${run.started_on}).`);
+      Object.assign(run, { ended_on: d, elapsed: M.wdBetween(run.started_on, d), on_time: d <= run.due_on, actor_id: u.id, outcome: a.approved ? 'approval_obtained' : 'approval_rejected' });
+      if (a.approved) {   // the approved datasheet is the management sheet: it reaches Legal the same day
+        S.runs.push({ id: ++S.seq.r, ticket_id: t.id, stage: 'MGMT_SHEET', started_on: d, due_on: M.addWd(d, 1), tat: 1, ended_on: d, elapsed: 0, on_time: true, actor_id: u.id, owner_id: u.id, outcome: 'submitted' });
+        t.stage = t.flow === 'LEGAL' ? 'LEGAL_DRAFT' : 'LL_DRAFT_TO_LEGAL';
+      } else t.stage = M.caseStart(t.pre_type);
+      openRun(t.id, t.stage, d, ownerFor(t.handler_id, t.stage));
+      ev(t.id, 'action', a.approved ? 'Management approval obtained - management sheet to Legal' : 'Not approved by management - redo the process', a.note, 'PRE_APPROVAL', d);
+      return t.id;
+    },
+    legal_part(a) {   // stamp duty (Finance) and Hutch signature, in any order
+      const u = me(), t = S.tickets.find(x => x.id === a.id);
+      if (!t || t.stage !== 'LG_STAMP_SIGN' || t.status !== 'OPEN') fail('This ticket is not at the stamp duty / signature step.');
+      if (!['LEGAL', 'ADMIN'].includes(u.dept)) fail('Only the Legal team can complete this step.');
+      if ((a.part === 'stamp' && t.stamp_on) || (a.part === 'sign' && t.sign_on)) fail('Already recorded.');
+      const today = M.todayISO(), d = a.date || today; if (d > today) fail('Date cannot be in the future.');
+      const run = S.runs.filter(r => r.ticket_id === t.id && !r.ended_on).pop();
+      if (run && d < run.started_on) fail(`Date cannot be before this stage started (${run.started_on}).`);
+      if (a.part === 'stamp') Object.assign(t, { stamp_on: d, stamp_by: u.id }); else Object.assign(t, { sign_on: d, sign_by: u.id });
+      ev(t.id, 'action', a.part === 'stamp' ? 'Stamp duty received from Finance' : 'Hutch signature collected', a.note, 'LG_STAMP_SIGN', d);
+      if (t.stamp_on && t.sign_on) {
+        const end = t.stamp_on > t.sign_on ? t.stamp_on : t.sign_on;
+        if (run) Object.assign(run, { ended_on: end, elapsed: M.wdBetween(run.started_on, end), on_time: end <= run.due_on, actor_id: u.id, outcome: a.part === 'stamp' ? 'stamp_done' : 'hutch_signed' });
+        t.stage = 'LG_REGISTRATION'; openRun(t.id, 'LG_REGISTRATION', end, t.handler_id);
+      }
+      return t.id;
+    },
+    renewal_import(a) {
+      if (me().dept !== 'ADMIN') fail('Admin only.');
+      if (a.replace) { S.renewal = {}; S.finance = {}; }
+      let n = 0;
+      (a.rows || []).forEach(r => { const p = S.renewal[r.site_id]; if (!p || String(r.applied_date || '') >= String(p.applied_date || '')) { S.renewal[r.site_id] = r; n++; } });
+      (a.finance || []).forEach(f => { S.finance[f.site_id] = Object.assign({}, f, { as_of: a.as_of || null }); n++; });
+      return n;
     },
     create_ticket(a) {
       const u = me(); if (!['SAQ', 'ADMIN'].includes(u.dept)) fail('Only SAQ officers can submit management sheets.');
@@ -155,7 +194,7 @@ window.SAM = window.SAM || {};
     ticket_action(a) {
       const u = me(), t = S.tickets.find(x => x.id === a.id); if (!t) fail('Ticket not found.');
       const acts = M.ACTIONS[t.stage] || [], act = acts.find(x => x[0] === a.action);
-      if (!act || a.action === 'datasheet_done') fail('This action is not available at the current stage.');
+      if (!act || ['datasheet_done', 'approval_obtained', 'approval_rejected', 'stamp_done', 'hutch_signed'].includes(a.action)) fail('This action is not available at the current stage.');
       if (!M.canAct(u, t, t.stage)) fail({ LEGAL: 'Only the Legal team can complete this step.', HANDLER: 'Only the SAQ officer handling this ticket can complete this step.', RUNNER: 'Only the document runner (Yasiru) can complete this step.', SAQ_ANY: 'Only SAQ team members can complete this step.' }[M.STAGES[t.stage].role] || 'Not allowed.');
       let [, label, nxt, , needsNote] = act;
       if (needsNote && !a.note) fail('Please enter the reason / remarks.');
@@ -180,11 +219,19 @@ window.SAM = window.SAM || {};
     revert_last(a) {
       const u = me(), t = S.tickets.find(x => x.id === a.id); if (!t) fail('Ticket not found.');
       if (!String(a.note || '').trim()) fail('Please give a reason for the revert.');
+      if (t.stage === 'LG_STAMP_SIGN' && (!!t.stamp_on !== !!t.sign_on)) {   // one parallel Legal record is the latest step
+        const part = t.stamp_on ? 'stamp' : 'sign', by = part === 'stamp' ? t.stamp_by : t.sign_by;
+        if (!(u.dept === 'ADMIN' || by === u.id)) fail('Only the person who completed the last step (or the admin) can revert it.');
+        if (part === 'stamp') Object.assign(t, { stamp_on: null, stamp_by: null }); else Object.assign(t, { sign_on: null, sign_by: null });
+        ev(t.id, 'revert', 'Reverted: ' + (part === 'stamp' ? 'Stamp duty received from Finance' : 'Hutch signature collected'), String(a.note).slice(0, 2000), t.stage, M.todayISO());
+        return t.id;
+      }
       const r = S.runs.filter(x => x.ticket_id === t.id && x.ended_on && x.outcome && x.stage !== 'MGMT_SHEET').sort((x, y) => y.id - x.id)[0];
       if (!r) fail('There is no completed step to revert.');
       if (!(u.dept === 'ADMIN' || r.actor_id === u.id)) fail('Only the person who completed the last step (or the admin) can revert it.');
       const act = (M.ACTIONS[r.stage] || []).find(x => x[0] === r.outcome);
-      const label = act ? act[1] : r.outcome;
+      const label = act ? act[1] : ({ stamp_sign_done: 'Stamp duty & Hutch signature' }[r.outcome] || r.outcome);
+      const out = r.outcome;
       if (t.status === 'COMPLETED' && t.master_id) {   // completion wrote the master: put it back
         const i = S.master.findIndex(x => x.id === t.master_id);
         if (i >= 0) { if (t.master_prev) S.master[i] = t.master_prev; else S.master.splice(i, 1); }
@@ -197,9 +244,10 @@ window.SAM = window.SAM || {};
       if (o === 'claim') t.handler_id = null;
       if (o === 'll_reject' || o === 'll_reject2') t.revisions = Math.max(0, t.revisions - 1);
       if (o === 'to_vendor' || o === 'direct') { t.sign_route = null; if (o === 'to_vendor') t.vendor = null; }
-      if (o === 'datasheet_done') {   // back to the pre-agreement case: undo the datasheet and the management-sheet record
-        S.runs = S.runs.filter(x => !(x.ticket_id === t.id && x.stage === 'MGMT_SHEET'));
-        Object.assign(t, { flow: null, agr_start: null, agr_end: null, monthly_rent: null, datasheet_on: null });
+      if (out === 'datasheet_done') Object.assign(t, { flow: null, agr_start: null, agr_end: null, monthly_rent: null, datasheet_on: null, datasheet: null });
+      if (out === 'approval_obtained') S.runs = S.runs.filter(x => !(x.ticket_id === t.id && x.stage === 'MGMT_SHEET'));
+      if (r.stage === 'LG_STAMP_SIGN') {   // re-open the step without the part that finished it
+        if (out === 'hutch_signed') Object.assign(t, { sign_on: null, sign_by: null }); else Object.assign(t, { stamp_on: null, stamp_by: null });
       }
       ev(t.id, 'revert', 'Reverted: ' + label, String(a.note).slice(0, 2000), r.stage, M.todayISO());
       return t.id;
@@ -249,8 +297,10 @@ window.SAM = window.SAM || {};
     },
     async logout() { sess.set(null); },
     async changePassword(email, cur, pw) { load(); const u = me(); if (S.pw[u.id] !== cur) fail('Current password is incorrect.'); S.pw[u.id] = pw; save(); },
-    async fetchAll() { load(); const c = clone(Object.assign({}, S, { master: undefined })); delete c.pw; delete c.seq; delete c.master; return c; },
+    async fetchAll() { load(); return clone({ profiles: S.profiles, tickets: S.tickets, runs: S.runs, events: S.events, holidays: S.holidays, settings: S.settings }); },
     async fetchMaster() { load(); return clone(S.master); },
+    async fetchSiteRef(id) { load(); return { renewal: S.renewal[id] ? clone(S.renewal[id]) : null, finance: S.finance[id] ? clone(S.finance[id]) : null }; },
+    async renewalStats() { load(); const f = Object.values(S.finance); return { renewal: Object.keys(S.renewal).length, finance: f.length, as_of: f[0] ? f[0].as_of : null }; },
     async call(name, args) { load(); const r = withStore(() => CALLS[name](args || {})); save(); return r; },
     subscribe(fn) { if (bc) bc.onmessage = () => fn(); window.addEventListener('storage', e => { if (e.key === KEY) fn(); }); },
     reset() { try { localStorage.removeItem(KEY); } catch (e) {} sess.set(null); },

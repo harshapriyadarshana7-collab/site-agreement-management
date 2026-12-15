@@ -15,7 +15,7 @@ It is set up the same way as HUTCH BO:
 
 ### 1. Database (Supabase, free tier)
 1. At supabase.com, create a **new project**. Singapore is the closest region to Sri Lanka. All tables are prefixed `sam_`, so an existing project works too.
-2. Go to **SQL Editor → New query**, paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. Then do the same with [`supabase/002_renewal_ownership.sql`](supabase/002_renewal_ownership.sql) (Agreement Renewal and Ownership Change) and [`supabase/003_master_data.sql`](supabase/003_master_data.sql) (master data).
+2. Go to **SQL Editor → New query**, paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. Then do the same with [`supabase/002_renewal_ownership.sql`](supabase/002_renewal_ownership.sql) (Agreement Renewal and Ownership Change), [`supabase/003_master_data.sql`](supabase/003_master_data.sql) (master data) and [`supabase/004_approval_newsite_legal.sql`](supabase/004_approval_newsite_legal.sql) (New Site, management approval, Legal registration steps, Agreement Renewal Data Base).
 3. Go to **Authentication → Sign In / Providers → Email** and turn **Confirm email** OFF.
 4. Go to **Project Settings → API** and copy the **Project URL** and the **anon public** key.
 
@@ -47,6 +47,13 @@ The **Master data** page holds the company's site and agreement list. It uses th
 * **New agreement dates** are entered during the process: on the new request, at the datasheet step, or with *Set new agreement dates* on the ticket. A ticket can't be completed without them. On completion they are written to the site's Main row, with the quarters calculated automatically. A site that isn't in the master yet is added with the next AG number. Reverting the completion restores the previous row.
 
 The workbook contains company data. Keep it out of this public repository: `*.xlsx` is git-ignored. The data is stored only in Supabase, behind the login.
+
+## Datasheet PDF, management approval and Legal steps
+
+* **Agreement Renewal Data Base** (admin: *Master data → Import Renewal Data Base*): only the **New DB** sheet (latest datasheet per site) and the **Revenue and opex** sheet are read. When a datasheet is created, the form is filled from the master data, that site's last datasheet and its revenue and opex. The **Download datasheet PDF** button produces the layout of the sample data sheet.
+* **Management approval** is done by email. The SAQ officer records either *Approval obtained*, which sends the management sheet to Legal, or *Not approved*, which needs a reason and sends the case back to the start.
+* **New Site** uses the Renewal path. Responsible officers are shown as guidance: Renewal is Chamika & Pumuditha, New Site is Tharaka & Pumuditha.
+* **After handover to Legal:** stamp duty from Finance and the Hutch signature (in parallel, by Legal), then send to registration, then hand the registered copy to SAQ (Legal), then send the LL's copy (SAQ). That completes the ticket and updates the master. Default TATs (admin can change them): approval 3, stamp & signature 5, registration 2, registered copy 20, LL's copy 2 working days.
 
 ## Workflow (from the block diagram)
 

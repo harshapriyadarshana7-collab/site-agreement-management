@@ -203,6 +203,8 @@ table.tbl{width:100%;border-collapse:collapse}
 
 /* flow choice */
 .choice{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.choice.choice3{grid-template-columns:repeat(3,1fr)}
+@media (max-width:1100px){.choice.choice3{grid-template-columns:1fr}}
 .choice button{text-align:left;border:2px solid var(--line);background:var(--panel);border-radius:16px;padding:20px;cursor:pointer;transition:border .15s,transform .15s,box-shadow .15s}
 .choice button:hover{border-color:var(--brand);transform:translateY(-2px);box-shadow:var(--shadow)}
 .choice button.on{border-color:var(--brand);background:var(--brand-soft)}

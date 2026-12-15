@@ -18,7 +18,8 @@ window.SAM = window.SAM || {};
     OC_COLLECT_DOC: { label: 'Collect documents (DOC runner)', role: 'RUNNER', tat: 3, hint: 'Collect the new landlord documents. If the new LL demands a rent revision, send it to negotiation.' },
     OC_NEGOTIATE: { label: 'Negotiation with new LL (rent revision)', role: 'HANDLER', tat: 10, hint: 'The new landlord demands a rent revision. Negotiate the terms.' },
     // both pre-agreement cases end here, then the agreement process starts
-    PRE_DATASHEET: { label: 'Create datasheet', role: 'HANDLER', tat: 2, hint: 'Record the agreement dates and rent, and choose how the draft is prepared. This opens the agreement process.' },
+    PRE_DATASHEET: { label: 'Create datasheet (PDF)', role: 'HANDLER', tat: 2, hint: 'Fill in the datasheet (auto-filled from the master data and the Agreement Renewal Data Base), download the PDF and send it for management approval.' },
+    PRE_APPROVAL: { label: 'Datasheet sent for management approval', role: 'HANDLER', tat: 3, hint: 'Management approval is by email. Record the outcome: approved starts the agreement process; not approved sends the case back to the start.' },
     LEGAL_DRAFT: { label: 'Legal to create draft agreement', role: 'LEGAL', tat: 3, hint: 'Legal prepares the draft from the management sheet and submits the draft date.' },
     DRAFT_POOL: { label: 'Agreement received - SAQ pool', role: 'SAQ_ANY', tat: 1, hint: 'Draft is in the SAQ pool. The SAQ officer who picks it handles it until the end.' },
     LL_CONFIRM: { label: 'Draft confirmation with Landlord', role: 'HANDLER', tat: 10, hint: 'Confirm the draft with the landlord. If the landlord rejects, it goes back to Legal.' },
@@ -32,7 +33,11 @@ window.SAM = window.SAM || {};
     VENDOR_SIGNING: { label: 'LL signing via Vendor (Techno)', role: 'HANDLER', tat: 14, hint: "Vendor gets the landlord's signature within 14 days. SAQ monitors the vendor." },
     COLLECT_SIGNED: { label: 'Collect signed agreement', role: 'RUNNER', tat: 1, hint: 'Runner (Yasiru) collects the signed agreement within 24 hours.' },
     DIRECT_SIGN: { label: 'Sign contract directly with LL', role: 'SAQ_ANY', tat: 14, hint: "Any SAQ team member can get the landlord's signature directly." },
-    LEGAL_HANDOVER: { label: 'Hand over to Legal', role: 'HANDLER', tat: 2, hint: 'Hand the signed agreement over to Legal. This completes the ticket.' },
+    LEGAL_HANDOVER: { label: 'Hand over to Legal', role: 'HANDLER', tat: 2, hint: 'Hand the signed agreement over to Legal.' },
+    LG_STAMP_SIGN: { label: 'Stamp duty (Finance) & Hutch signature', role: 'LEGAL', tat: 5, hint: 'Legal requests the stamp duty from Finance and collects the Hutch signature — record each when done (in any order).' },
+    LG_REGISTRATION: { label: 'Send to registration', role: 'LEGAL', tat: 2, hint: 'Legal sends the agreement for registration.' },
+    LG_REG_HANDOVER: { label: 'Hand over registered copy to SAQ', role: 'LEGAL', tat: 20, hint: 'When the registered copy is back, Legal hands it over to SAQ.' },
+    SAQ_LL_COPY: { label: "Send the LL's copy", role: 'HANDLER', tat: 2, hint: "SAQ sends the landlord's copy. This completes the ticket and updates the master data." },
     COMPLETED: { label: 'Completed', role: null, tat: 0, hint: 'Recorded in the master sheet.' },
   };
   // stage -> [action, label, next stage, button style, needs a note]
@@ -46,7 +51,9 @@ window.SAM = window.SAM || {};
     OC_COLLECT_DOC: [['oc_docs_collected', 'Documents collected', 'PRE_DATASHEET', 'primary', false],
       ['oc_rent_revision', 'New LL demands rent revision', 'OC_NEGOTIATE', 'danger', true]],
     OC_NEGOTIATE: [['oc_negotiated', 'Negotiation with new LL concluded', 'PRE_DATASHEET', 'primary', false]],
-    PRE_DATASHEET: [['datasheet_done', 'Datasheet created - open agreement process', 'MAIN', 'success', false]],
+    PRE_DATASHEET: [['datasheet_done', 'Save datasheet & send for management approval', 'PRE_APPROVAL', 'success', false]],
+    PRE_APPROVAL: [['approval_obtained', 'Management approval obtained — proceed', 'MAIN', 'success', false],
+      ['approval_rejected', 'Not approved — redo the process', 'START', 'danger', true]],
     LEGAL_DRAFT: [['submit_draft', 'Submit draft (draft submitted date)', 'DRAFT_POOL', 'primary', false]],
     DRAFT_POOL: [['claim', 'Pick from pool & handle', 'LL_CONFIRM', 'primary', false]],
     LL_CONFIRM: [['ll_accept', 'Landlord confirmed the draft', 'PRINT_REQUEST', 'primary', false],
@@ -63,20 +70,42 @@ window.SAM = window.SAM || {};
     VENDOR_SIGNING: [['vendor_signed', 'Signed by LL (vendor returned)', 'COLLECT_SIGNED', 'primary', false]],
     COLLECT_SIGNED: [['signed_collected', 'Signed agreement collected', 'LEGAL_HANDOVER', 'primary', false]],
     DIRECT_SIGN: [['direct_signed', 'Signed directly by LL', 'LEGAL_HANDOVER', 'primary', false]],
-    LEGAL_HANDOVER: [['legal_handed', 'Handed over to Legal - complete', 'COMPLETED', 'success', false]],
+    LEGAL_HANDOVER: [['legal_handed', 'Handed over to Legal', 'LG_STAMP_SIGN', 'primary', false]],
+    LG_STAMP_SIGN: [['stamp_done', 'Stamp duty received from Finance', 'LG_STAMP_SIGN', 'primary', false],
+      ['hutch_signed', 'Hutch signature collected', 'LG_STAMP_SIGN', 'primary', false]],
+    LG_REGISTRATION: [['reg_sent', 'Sent to registration', 'LG_REG_HANDOVER', 'primary', false]],
+    LG_REG_HANDOVER: [['reg_handed', 'Registered copy handed over to SAQ', 'SAQ_LL_COPY', 'primary', false]],
+    SAQ_LL_COPY: [['ll_copy_sent', "LL's copy sent - complete", 'COMPLETED', 'success', false]],
   };
   const FLOWS = { LEGAL: 'Draft done by Legal', LL: 'Draft done by LL (Landlord)' };
   const PATHS = {
-    LEGAL: ['MGMT_SHEET', 'LEGAL_DRAFT', 'DRAFT_POOL', 'LL_CONFIRM', 'PRINT_REQUEST', 'COLLECT_PRINTED', 'SIGNING', 'LEGAL_HANDOVER', 'COMPLETED'],
-    LL: ['MGMT_SHEET', 'LL_DRAFT_TO_LEGAL', 'LEGAL_REVIEW', 'PASS_TO_LL', 'LL_PRINT_REVIEW', 'COLLECT_PRINTED', 'SIGNING', 'LEGAL_HANDOVER', 'COMPLETED'],
+    LEGAL: ['MGMT_SHEET', 'LEGAL_DRAFT', 'DRAFT_POOL', 'LL_CONFIRM', 'PRINT_REQUEST', 'COLLECT_PRINTED', 'SIGNING', 'LEGAL_HANDOVER', 'LG_STAMP_SIGN', 'LG_REGISTRATION', 'LG_REG_HANDOVER', 'SAQ_LL_COPY', 'COMPLETED'],
+    LL: ['MGMT_SHEET', 'LL_DRAFT_TO_LEGAL', 'LEGAL_REVIEW', 'PASS_TO_LL', 'LL_PRINT_REVIEW', 'COLLECT_PRINTED', 'SIGNING', 'LEGAL_HANDOVER', 'LG_STAMP_SIGN', 'LG_REGISTRATION', 'LG_REG_HANDOVER', 'SAQ_LL_COPY', 'COMPLETED'],
   };
-  const CASES = { NEW: 'New agreement', RENEWAL: 'Agreement renewal', OWNERSHIP: 'Ownership change' };
-  const PRE_STAGES = ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'OC_PROCEED', 'OC_COLLECT_DOC', 'OC_NEGOTIATE', 'PRE_DATASHEET'];
+  const CASES = { NEW: 'New agreement', RENEWAL: 'Agreement renewal', NEW_SITE: 'New site', OWNERSHIP: 'Ownership change' };
+  // responsible SAQ officers from the process diagram (shown as guidance)
+  const RESPONSIBLE = { RENEWAL: 'Chamika & Pumuditha', NEW_SITE: 'Tharaka & Pumuditha' };
+  const PRE_STAGES = ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'OC_PROCEED', 'OC_COLLECT_DOC', 'OC_NEGOTIATE', 'PRE_DATASHEET', 'PRE_APPROVAL'];
   const OPTIONAL_PRE = ['RN_NEGOTIATE', 'RN_FINALIZE', 'OC_NEGOTIATE'];   // only shown on the roadmap when the case went that way
   const PRE_PATHS = {
-    RENEWAL: ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'PRE_DATASHEET'],
-    OWNERSHIP: ['OC_PROCEED', 'OC_COLLECT_DOC', 'OC_NEGOTIATE', 'PRE_DATASHEET'],
+    RENEWAL: ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'PRE_DATASHEET', 'PRE_APPROVAL'],
+    NEW_SITE: ['RN_CONTACT_LL', 'RN_NEGOTIATE', 'RN_FINALIZE', 'RN_COLLECT_DOC', 'PRE_DATASHEET', 'PRE_APPROVAL'],
+    OWNERSHIP: ['OC_PROCEED', 'OC_COLLECT_DOC', 'OC_NEGOTIATE', 'PRE_DATASHEET', 'PRE_APPROVAL'],
   };
+  const caseStart = type => type === 'OWNERSHIP' ? 'OC_PROCEED' : 'RN_CONTACT_LL';
+  // the 9 datasheet titles from the "Drop down" sheet of the Agreement Renewal Data Base
+  const APPROVAL_TYPES = [
+    'APPROVAL FOR RENEWAL OF EXISTING LEASE/SUB LEASE AGREEMENT/MOU - DATA SHEET',
+    'APPROVAL FOR OWNERSHIP CHANGE OF EXISTING LEASE/SUB AGREEMENT/MOU - DATA SHEET',
+    'APPROVAL FOR A NEW MOU FOR ACCESS ROAD - DATA SHEET',
+    'APPROVAL FOR A NEW LEASE/SUB AGREEMENT/MOU FOR SHARING SITE - DATA SHEET',
+    'APPROVAL FOR RENEWAL WITH OWNERSHIP CHANGE OF EXISTING LEASE/SUB LEASE AGREEMENT/MOU - DATA SHEET',
+    'APPROVAL FOR OWNERSHIP CHANGE WITH AN EXTENSION OF EXISTING LEASE AGREEMENT/MOU - DATA SHEET',
+    'APPROVAL FOR A RENT REVISION OF EXISTING LEASE/SUB AGREEMENT/MOU - DATA SHEET',
+    'APPROVAL FOR A NEW SHARING AGREEMENT FOR LB TO DAP CONVERSION - DATA SHEET',
+    'APPROVAL FOR NEW MOU FOR DS / SURRENDER LAND - DATA SHEET',
+  ];
+  const OUTCOME_LABELS = { stamp_sign_done: 'Stamp duty & Hutch signature', approval_obtained: 'Management approval obtained', approval_rejected: 'Not approved by management', datasheet_done: 'Datasheet created' };
   const ADMIN_EMAIL = 'harshap@hutchison.lk';
   const MGMT_LABEL = 'Management sheet sent to Legal';
   function pathFor(t) {
@@ -149,14 +178,23 @@ window.SAM = window.SAM || {};
       d.actions = t.status === 'OPEN' && canAct(M.me, t, t.stage) ? (ACTIONS[t.stage] || []).map(a => ({ key: a[0], label: a[1], next: a[2], style: a[3], needs_note: a[4] })) : [];
       // the most recent completed step, which its doer (or the admin) may revert
       const last = runsOf(t.id).filter(r => r.ended_on && r.outcome && r.stage !== 'MGMT_SHEET').pop();
-      if (last) {
+      const part = t.stage === 'LG_STAMP_SIGN' && (!!t.stamp_on !== !!t.sign_on) ? (t.stamp_on ? 'stamp' : 'sign') : null;
+      if (part) {   // one of the two parallel Legal records is the latest step
+        const by = part === 'stamp' ? t.stamp_by : t.sign_by;
+        d.revert = { run_id: null, stage: 'LG_STAMP_SIGN', stage_label: STAGES.LG_STAMP_SIGN.label, ended_on: part === 'stamp' ? t.stamp_on : t.sign_on,
+          label: part === 'stamp' ? 'Stamp duty received from Finance' : 'Hutch signature collected', actor_name: userName(by),
+          can: !!M.me && (isAdmin(M.me) || by === M.me.id) };
+      } else if (last) {
         const act = (ACTIONS[last.stage] || []).find(a => a[0] === last.outcome);
         d.revert = {
           run_id: last.id, stage: last.stage, stage_label: STAGES[last.stage].label, ended_on: last.ended_on,
-          label: act ? act[1] : last.outcome,
+          label: act ? act[1] : OUTCOME_LABELS[last.outcome] || last.outcome,
           actor_name: userName(last.actor_id), can: !!M.me && (isAdmin(M.me) || last.actor_id === M.me.id),
         };
       }
+      // Legal's parallel step: only offer the parts not yet recorded
+      if (t.stage === 'LG_STAMP_SIGN') d.actions = d.actions.filter(a => (a.key === 'stamp_done' && !t.stamp_on) || (a.key === 'hutch_signed' && !t.sign_on));
+      d.responsible = RESPONSIBLE[t.pre_type] || null;
       // the site's existing master data (current agreement) and whether this user may set the new agreement dates
       const ml = siteLookup(t.site_id);
       d.master_main = ml.main; d.master_subs = ml.subs;
@@ -299,6 +337,71 @@ window.SAM = window.SAM || {};
     if (!rows.length) throw new Error('No rows found. The sheet needs a header row with "Agreement ID", "Site ID", "Site Name"…');
     return { rows, sheets, skipped, main: rows.filter(r => r.category === 'Main').length, sub: rows.filter(r => r.category === 'Sub').length };
   };
+  // "Agreement Renewal Data Base" workbook: only the "New DB" and "Revenue and opex" sheets are read.
+  // New DB repeats header names for Existing vs Proposed, so columns are matched by (header, occurrence).
+  const RDB = [['site id', 1, 'site_id'], ['old site id', 1, 'old_site_id'], ['site name', 1, 'site_name'], ['ll name', 1, 'owner_name'],
+    ["site owner's address", 1, 'owner_address'], ['so id no.', 1, 'owner_id'], ["owner's contact details", 1, 'owner_contact'], ["owner's contact details", 2, 'owner_contact2'],
+    ['tower owner', 1, 'tower_owner'], ['address of the site location', 1, 'location_address'], ['site structre type', 1, 'tower_type'], ['site structure type', 1, 'tower_type'],
+    ['type of approval', 1, 'approval_type'], ['commencement date', 1, 'ex_start'], ['expiry date', 1, 'ex_end'], ['lease period', 1, 'ex_lease'],
+    ['last monthly rent', 1, 'ex_rent'], ['rent revision', 1, 'ex_revision'], ['revision cycle', 1, 'ex_cycle'], ['account details', 1, 'ex_account'],
+    ['method of payment', 1, 'ex_method'], ['security deposit', 1, 'ex_deposit'], ['commencement date', 2, 'pr_start'], ['expiry date', 2, 'pr_end'],
+    ['lease period', 2, 'pr_lease'], ['monthly rent', 1, 'pr_rent'], ['rent revision', 2, 'pr_revision'], ['revision cycle', 2, 'pr_cycle'],
+    ['account details', 2, 'pr_account'], ['method of payment', 2, 'pr_method'], ['1st / adv payment- wht impact', 1, 'pr_first_payment'],
+    ['security deposit', 2, 'pr_deposit'], ['gs / ds / la', 1, 'gs_ds_la'], ['relocation cost & time to recover', 1, 'relocation'],
+    ['data sheet applied date', 1, 'applied_date'], ['justification for proposed commercial terms', 1, 'notes'], ['termination notice period', 1, 'termination'],
+    ['done by', 1, 'done_by'], ['land category', 1, 'land_category'], ['absolute ownership', 1, 'absolute_ownership']];
+  const norm = h => String(h || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const cellVal = v => {
+    if (v == null) return null;
+    if (v instanceof Date) return toISO(v);
+    if (typeof v === 'number') return v;
+    const s = String(v).replace(/ /g, ' ').trim();
+    return s === '' || /^#(REF|VALUE|N\/A|DIV\/0)!?$/i.test(s) ? null : s;
+  };
+  const num = v => { if (v == null || v === '' || v === '-') return null; const n = typeof v === 'number' ? v : Number(String(v).replace(/[, ]/g, '')); return isNaN(n) ? null : n; };
+  M.parseRenewalWorkbook = function (buf) {
+    if (!window.XLSX) throw new Error('Excel library did not load. Check your internet connection.');
+    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    const latest = new Map(); const finance = [];
+    wb.SheetNames.forEach(name => {
+      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null });
+      const hi = aoa.findIndex((r, i) => i < 10 && norm(r[0]) === 'site id' && r.filter(c => norm(c) === 'commencement date').length >= 2);
+      if (hi >= 0) {   // New DB
+        const seen = {}, col = {};
+        aoa[hi].forEach((h, i) => { const k = norm(h); seen[k] = (seen[k] || 0) + 1; RDB.forEach(([n, occ, f]) => { if (n === k && occ === seen[k] && col[f] == null) col[f] = i; }); });
+        aoa.slice(hi + 1).forEach(r => {
+          const site = cellVal(r[col.site_id]); if (!site || typeof site !== 'string' || !/^[A-Z]{2,4}\d{2,4}/i.test(site)) return;
+          const o = {}; Object.keys(col).forEach(f => { const v = cellVal(r[col[f]]); if (v != null) o[f] = v; });
+          o.site_id = site.toUpperCase();
+          const prev = latest.get(o.site_id);
+          if (!prev || String(o.applied_date || '') >= String(prev.applied_date || '')) latest.set(o.site_id, o);
+        });
+        return;
+      }
+      const fi = aoa.findIndex((r, i) => i < 5 && norm(r[0]) === 'new sic');
+      if (fi >= 0) {   // Revenue and opex
+        const h = aoa[fi].map(norm), c = k => h.findIndex(x => x.startsWith(k));
+        const ci = { d: c('net data'), v: c('net voice'), t: c('net total'), s: c('total sharing'), o: c('total network opex') };
+        aoa.slice(fi + 1).forEach(r => {
+          const site = cellVal(r[0]); if (!site || typeof site !== 'string') return;
+          finance.push({ site_id: site.toUpperCase(), net_data: num(r[ci.d]), net_voice: num(r[ci.v]), net_total: num(r[ci.t]), sharing_income: num(r[ci.s]), opex: num(r[ci.o]) });
+        });
+      }
+    });
+    const rows = [...latest.values()];
+    if (!rows.length && !finance.length) throw new Error('No "New DB" or "Revenue and opex" sheet found in this workbook.');
+    return { rows, finance };
+  };
+  M.importRenewal = async function (rows, finance, asOf, onProgress) {
+    if (!isAdmin(M.me)) throw new Error('Only the administrator can import the Agreement Renewal Data Base.');
+    const n = Math.max(Math.ceil(rows.length / 300), Math.ceil(finance.length / 1000), 1);
+    let done = 0;
+    for (let i = 0; i < n; i++) {
+      done += +(await M.backend.call('renewal_import', { rows: rows.slice(i * 300, i * 300 + 300), finance: finance.slice(i * 1000, i * 1000 + 1000), as_of: asOf, replace: i === 0 })) || 0;
+      if (onProgress) onProgress(i + 1, n);
+    }
+    return done;
+  };
   M.importMaster = async function (rows, onProgress) {
     if (!isAdmin(M.me)) throw new Error('Only the administrator can import the master data.');
     let done = 0, inserted = 0;
@@ -410,7 +513,7 @@ window.SAM = window.SAM || {};
           opened_on: body.opened_on || todayISO(), remarks: String(body.remarks || '').trim().slice(0, 1000),
         };
         f.site_info = siteInfo(f.site_id, body);
-        if (!['RENEWAL', 'OWNERSHIP'].includes(f.type)) err('Select Agreement Renewal or Ownership Change.');
+        if (!['RENEWAL', 'OWNERSHIP', 'NEW_SITE'].includes(f.type)) err('Select Agreement Renewal, New Site or Ownership Change.');
         if (!f.site_id || !f.site_name) err('Site ID and Site Name are required.');
         if (!validDate(f.opened_on) || f.opened_on > todayISO()) err('The date cannot be in the future.');
         const dup = db().tickets.find(t => t.site_id === f.site_id && t.status === 'OPEN');
@@ -422,19 +525,41 @@ window.SAM = window.SAM || {};
       case R === 'POST tickets/:id/action' && body.action === 'datasheet_done': {
         need();
         const f = { id: +p[1], date: body.date || todayISO(), flow: String(body.flow || '').toUpperCase(), agr_start: body.agr_start, agr_end: body.agr_end,
-          rent: body.rent === '' || body.rent == null ? null : Number(body.rent), note: String(body.note || '').trim().slice(0, 2000) };
+          rent: body.rent === '' || body.rent == null ? null : Number(body.rent), note: String(body.note || '').trim().slice(0, 2000),
+          data: body.data && typeof body.data === 'object' ? body.data : null };
         if (!FLOWS[f.flow]) err('Choose how the draft is prepared (Legal or LL).');
-        if (!validDate(f.agr_start) || !validDate(f.agr_end)) err('Agreement start and end dates are required.');
-        if (f.agr_end <= f.agr_start) err('Agreement end date must be after the start date.');
+        if (!validDate(f.agr_start) || !validDate(f.agr_end)) err('Proposed commencement and expiry dates are required.');
+        if (f.agr_end <= f.agr_start) err('Proposed expiry date must be after the commencement date.');
         if (f.rent !== null && (isNaN(f.rent) || f.rent < 0)) err('Monthly rent must be a positive number.');
         await B.call('complete_datasheet', f);
         await M.refresh();
         return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
       }
+      case R === 'POST tickets/:id/action' && ['approval_obtained', 'approval_rejected'].includes(body.action): {
+        need();
+        const note = String(body.note || '').trim().slice(0, 2000);
+        if (body.action === 'approval_rejected' && !note) err('Please enter why it was not approved.');
+        await B.call('pre_approval', { id: +p[1], approved: body.action === 'approval_obtained', date: body.date || todayISO(), note });
+        await M.refresh();
+        return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
+      }
+      case R === 'POST tickets/:id/action' && ['stamp_done', 'hutch_signed'].includes(body.action): {
+        need();
+        await B.call('legal_part', { id: +p[1], part: body.action === 'stamp_done' ? 'stamp' : 'sign', date: body.date || todayISO(), note: String(body.note || '').trim().slice(0, 2000) });
+        await M.refresh();
+        return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
+      }
+      case R === 'GET renewal-stats': need(); return await B.renewalStats();
+      case R === 'GET site-ref': {   // datasheet auto-fill: master + Agreement Renewal Data Base + Revenue & opex
+        need();
+        const id = String(q('id') || '').trim().toUpperCase();
+        const ref = await B.fetchSiteRef(id);
+        return Object.assign(ref, { master: MI.main.get(id) || null, subs: MI.subs.get(id) || [] });
+      }
       case R === 'POST tickets/:id/action': {
         need();
         await B.call('ticket_action', { id: +p[1], action: body.action, date: body.date || todayISO(), note: String(body.note || '').trim().slice(0, 2000) });
-        await Promise.all([M.refresh(), body.action === 'legal_handed' ? M.loadMaster() : null]);
+        await Promise.all([M.refresh(), body.action === 'll_copy_sent' ? M.loadMaster() : null]);
         return { ticket: ticketDict(db().tickets.find(x => x.id === +p[1]), true) };
       }
       case R === 'POST tickets/:id/revert': {
@@ -604,6 +729,7 @@ window.SAM = window.SAM || {};
         rejections: tickets.reduce((s, t) => s + (t.revisions || 0), 0),
         legal_flow: tickets.filter(t => t.flow === 'LEGAL').length, ll_flow: tickets.filter(t => t.flow === 'LL').length,
         renewals: tickets.filter(t => t.pre_type === 'RENEWAL').length, ownership: tickets.filter(t => t.pre_type === 'OWNERSHIP').length,
+        new_sites: tickets.filter(t => t.pre_type === 'NEW_SITE').length,
         vendor_route: tickets.filter(t => t.sign_route === 'VENDOR').length, direct_route: tickets.filter(t => t.sign_route === 'DIRECT').length,
       },
       stages, months: Object.keys(months).sort().slice(-12).map(k => Object.assign({ month: k }, months[k])),
@@ -611,5 +737,5 @@ window.SAM = window.SAM || {};
     };
   }
 
-  Object.assign(M, { STAGES, ACTIONS, FLOWS, CASES, PRE_STAGES, ADMIN_EMAIL, todayISO, addWd, wdBetween, isWd, tatFor, canAct, validDate, isAdmin, setHolidays: list => { HOL = new Set(list); } });
+  Object.assign(M, { STAGES, ACTIONS, FLOWS, CASES, PRE_STAGES, RESPONSIBLE, APPROVAL_TYPES, caseStart, quarter, ADMIN_EMAIL, todayISO, addWd, wdBetween, isWd, tatFor, canAct, validDate, isAdmin, setHolidays: list => { HOL = new Set(list); } });
 })(window.SAM);

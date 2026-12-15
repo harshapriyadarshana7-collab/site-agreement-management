@@ -117,7 +117,7 @@ const stageChip = t => {
   return `<span class="chip ${cls}"><span class="d"></span>${esc(t.stage_label)}</span>`;
 };
 // case type (renewal / ownership change) + how the draft is prepared, once known
-const caseChips = t => (t.pre_type ? `<span class="chip ${t.pre_type === 'RENEWAL' ? 'vendor' : 'info'}">${t.pre_type === 'RENEWAL' ? 'Renewal' : 'Ownership change'}</span> ` : '')
+const caseChips = t => (t.pre_type ? `<span class="chip ${{ RENEWAL: 'vendor', NEW_SITE: 'brand', OWNERSHIP: 'info' }[t.pre_type]}">${{ RENEWAL: 'Renewal', NEW_SITE: 'New site', OWNERSHIP: 'Ownership change' }[t.pre_type]}</span> ` : '')
   + (t.flow ? `<span class="chip ${t.flow === 'LL' ? 'accent' : 'legal'}">${t.flow === 'LL' ? 'Draft by LL' : 'Draft by Legal'}</span>` : '');
 function ageBar(t) {
   if (t.status === 'COMPLETED') return `<span class="chip ok">${t.total_age} wd total</span>`;
@@ -482,15 +482,17 @@ async function pgNew(pg) {
   if (!isSAQ()) { pg.innerHTML = `<div class="err">Only SAQ officers can submit management sheets.</div>`; return; }
   const pre = S.prefill || {}; S.prefill = null;
   let flow = pre.type || null;
-  const isCase = () => flow === 'RENEWAL' || flow === 'OWNERSHIP';
+  const isCase = () => ['RENEWAL', 'OWNERSHIP', 'NEW_SITE'].includes(flow);
   const draw = () => {
     pg.innerHTML = head('New request', 'Step 1: pick the type of request. Step 2: fill in the details. Site details cannot be changed after submission.') + `
-    <div class="small muted" style="font-weight:700;margin:0 0 8px">Before the agreement — existing sites</div>
-    <div class="choice" style="margin-bottom:18px">
-      <button data-f="RENEWAL" class="${flow === 'RENEWAL' ? 'on' : ''}"><div class="num" style="background:var(--vendor)">${ic('undo')}</div><h3>Agreement Renewal</h3><div class="muted small">Renew an existing site agreement with the landlord.</div>
-        <ol><li>Contact LL & make the initial offer (consent letter)</li><li>LL accepts — or rejects → negotiate → finalize agreement & rental details</li><li>DOC runner collects documents</li><li>SAQ creates the datasheet → agreement process starts</li></ol></button>
+    <div class="small muted" style="font-weight:700;margin:0 0 8px">Before the agreement — offer, documents, datasheet PDF & management approval</div>
+    <div class="choice choice3" style="margin-bottom:18px">
+      <button data-f="RENEWAL" class="${flow === 'RENEWAL' ? 'on' : ''}"><div class="num" style="background:var(--vendor)">${ic('undo')}</div><h3>Agreement Renewal</h3><div class="muted small">Renew an existing site agreement. <b>Responsible: Chamika & Pumuditha</b></div>
+        <ol><li>Contact LL & make the initial offer (consent letter)</li><li>LL accepts — or rejects → negotiate → finalize</li><li>DOC runner collects documents</li><li>Datasheet PDF (auto-filled) → management approval</li><li>Approved → agreement process starts</li></ol></button>
+      <button data-f="NEW_SITE" class="${flow === 'NEW_SITE' ? 'on' : ''}"><div class="num" style="background:var(--brand)">${ic('plus')}</div><h3>New Site</h3><div class="muted small">A new site agreement with a landlord. <b>Responsible: Tharaka & Pumuditha</b></div>
+        <ol><li>Contact LL & make the initial offer</li><li>LL accepts — or rejects → negotiate → finalize</li><li>DOC runner collects documents</li><li>Datasheet PDF → management approval</li><li>Approved → agreement process starts</li></ol></button>
       <button data-f="OWNERSHIP" class="${flow === 'OWNERSHIP' ? 'on' : ''}"><div class="num" style="background:var(--legal)">${ic('user')}</div><h3>Ownership Change</h3><div class="muted small">The landlord sent a termination notice (new owner).</div>
-        <ol><li>LL termination notice → proceed with existing terms</li><li>DOC runner collects documents</li><li>If the new LL demands a rent revision → negotiate</li><li>SAQ creates the datasheet → agreement process starts</li></ol></button>
+        <ol><li>LL termination notice → proceed with existing terms</li><li>DOC runner collects documents</li><li>New LL demands rent revision → negotiate</li><li>Datasheet PDF → management approval</li><li>Approved → agreement process starts</li></ol></button>
     </div>
     <div class="small muted" style="font-weight:700;margin:0 0 8px">Agreement process — management sheet ready</div>
     <div class="choice" style="margin-bottom:18px">
@@ -499,10 +501,10 @@ async function pgNew(pg) {
       <button data-f="LL" class="${flow === 'LL' ? 'on' : ''}"><div class="num">2</div><h3>Draft done by LL (Landlord)</h3><div class="muted small">Landlord provides the draft; Legal reviews it.</div>
         <ol><li>Get LL draft and pass to Legal</li><li>Legal reviews</li><li>SAQ passes reviewed draft back to LL</li><li>LL prints & reviews</li><li>Collect → sign → hand over to Legal</li></ol></button>
     </div>
-    ${isCase() ? `<div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>${flow === 'RENEWAL' ? 'Agreement renewal' : 'Ownership change'} — open case</h3></div><form class="card-b" id="cf">
+    ${isCase() ? `<div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>${{ RENEWAL: 'Agreement renewal', NEW_SITE: 'New site', OWNERSHIP: 'Ownership change' }[flow]} — open case</h3></div><form class="card-b" id="cf">
       <div class="form-grid">
         ${siteFields(pre)}
-        <div class="field"><label>${flow === 'RENEWAL' ? 'Date LL was contacted' : 'Termination notice received date'} *</label><input class="input" type="date" name="opened_on" required value="${todayISO()}" max="${todayISO()}"></div>
+        <div class="field"><label>${flow === 'OWNERSHIP' ? 'Termination notice received date' : 'Date LL was contacted'} *</label><input class="input" type="date" name="opened_on" required value="${todayISO()}" max="${todayISO()}"></div>
         <div class="field"><label>Handled by</label><div class="input" style="background:var(--bg2)">${esc(S.user.name)} (until the end of the process)</div></div>
         <div class="field full"><label>Remarks (optional)</label><textarea class="input" name="remarks" placeholder="${flow === 'RENEWAL' ? 'Current agreement end date, offer details…' : 'New owner, notice details…'}"></textarea></div>
       </div>
@@ -604,19 +606,16 @@ async function pgTicket(pg, id) {
             </div>
           </div>
           ${t.actions.length ? `<form id="actf" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
-            ${t.stage === 'PRE_DATASHEET' ? `<div class="small" style="font-weight:700;margin-bottom:10px">Datasheet — these details are locked once saved</div>
-            <div class="form-grid" style="margin-bottom:14px">
-              <div class="field"><label>Draft prepared by *</label><select class="input" name="flow" required><option value="">Choose…</option><option value="LEGAL">Draft done by Legal</option><option value="LL">Draft done by LL (Landlord)</option></select></div>
-              <div class="field"><label>Monthly rent (LKR)</label><input class="input" type="number" name="rent" min="0" step="0.01" placeholder="e.g. 45000"></div>
-              <div class="field"><label>Agreement start date *</label><input class="input" type="date" name="agr_start" required></div>
-              <div class="field"><label>Agreement end date *</label><input class="input" type="date" name="agr_end" required></div>
-            </div>` : ''}
+            ${t.stage === 'PRE_DATASHEET' ? `<div id="dsbox" style="margin-bottom:14px"><div class="skeleton" style="height:120px"></div></div>` : ''}
+            ${t.stage === 'PRE_APPROVAL' && t.datasheet ? `<div class="banner" style="margin:0 0 14px">${ic('doc')}<div>Send the datasheet PDF to management by email, then record the outcome here. <button type="button" class="btn sm" data-dspdf>${ic('down')} Datasheet PDF</button></div></div>` : ''}
+            ${t.stage === 'LG_STAMP_SIGN' ? `<div class="kv" style="margin-bottom:14px"><dt>Stamp duty (Finance)</dt><dd>${t.stamp_on ? `<span class="chip ok">received ${fmtDate(t.stamp_on)}</span>` : '<span class="chip warn">pending</span>'}</dd>
+              <dt>Hutch signature</dt><dd>${t.sign_on ? `<span class="chip ok">collected ${fmtDate(t.sign_on)}</span>` : '<span class="chip warn">pending</span>'}</dd></div>` : ''}
             <div class="form-grid"><div class="field"><label>${t.stage === 'LEGAL_DRAFT' ? 'Draft submitted date' : t.stage === 'LEGAL_REVIEW' ? 'Review completed date' : t.stage === 'PRE_DATASHEET' ? 'Datasheet date' : 'Date completed'}</label><input class="input" type="date" name="date" value="${todayISO()}" max="${todayISO()}" min="${t.stage_started_on}"></div>
             <div class="field"><label>Remarks <span class="faint">(required when rejecting)</span></label><input class="input" name="note" placeholder="Optional note…"></div></div>
             <div id="aerr" style="margin-top:10px"></div>
             <div class="row wrap" style="margin-top:14px;gap:8px">${t.actions.map(a => `<button type="button" class="btn ${a.style}" data-act="${a.key}" data-note="${a.needs_note ? 1 : 0}">${a.style === 'danger' ? ic('alert') : ic('check')} ${esc(a.label)}</button>`).join('')}</div>
           </form>` : `<div class="banner" style="margin:16px 0 0">${ic('user')}<div>${waitingOn(t)}</div></div>`}
-        </div></div>` : `<div class="card"><div class="card-b row" style="gap:16px"><div class="ring" style="--p:100;--c:var(--ok)"><div><div><b>${t.total_age}</b><span>working days</span></div></div></div><div><h3 style="font-size:18px">Agreement completed & handed over to Legal</h3><p class="muted">The new agreement dates are now in the <a href="#/master">master data</a>.</p></div></div></div>`}
+        </div></div>` : `<div class="card"><div class="card-b row" style="gap:16px"><div class="ring" style="--p:100;--c:var(--ok)"><div><div><b>${t.total_age}</b><span>working days</span></div></div></div><div><h3 style="font-size:18px">Completed — registered and the LL's copy sent</h3><p class="muted">The new agreement dates are now in the <a href="#/master">master data</a>.</p></div></div></div>`}
         <div class="card"><div class="card-h">${ic('list', 'width=18')}<h3>Stage history & TAT</h3></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Stage</th><th>Started</th><th>Due</th><th>Ended</th><th>Took</th><th>Result</th><th>By</th><th></th></tr></thead><tbody>
           ${t.runs.map(r => `<tr><td><b class="small">${esc(r.label)}</b></td><td class="small">${fmtDate(r.started_on)}</td><td class="small">${fmtDate(r.due_on)}</td><td class="small">${r.ended_on ? fmtDate(r.ended_on) : '<span class="chip info">in progress</span>'}</td><td><b>${r.live_elapsed ?? '—'}</b><span class="muted small">/${r.tat} wd</span></td>
           <td>${r.ended_on ? (r.on_time ? '<span class="chip ok">On time</span>' : '<span class="chip bad">Late</span>') : ''} ${/reject/.test(r.outcome || '') ? '<span class="chip bad">Rejected</span>' : ''}</td><td class="small">${esc(r.actor_name || '')}</td><td>${t.revert && t.revert.can && t.revert.run_id === r.id ? `<button class="btn sm" data-revert title="Undo this step">${ic('undo')} Revert</button>` : ''}</td></tr>`).join('')}
@@ -624,7 +623,8 @@ async function pgTicket(pg, id) {
       </div>
       <div class="stack">
         <div class="card"><div class="card-h">${ic('doc', 'width=18')}<h3>Agreement details</h3><span class="chip right" title="Ticket details are locked after submission">🔒 Locked</span></div><div class="card-b">
-          <dl class="kv"><dt>Site ID</dt><dd class="mono">${esc(t.site_id)}</dd><dt>Site name</dt><dd>${esc(t.site_name)}</dd><dt>Case type</dt><dd>${esc(t.case_label)}</dd>
+          <dl class="kv"><dt>Site ID</dt><dd class="mono">${esc(t.site_id)}</dd><dt>Site name</dt><dd>${esc(t.site_name)}</dd><dt>Case type</dt><dd>${esc(t.case_label)}${t.responsible ? `<div class="tiny muted">Responsible: ${esc(t.responsible)}</div>` : ''}</dd>
+          ${t.datasheet ? `<dt>Datasheet</dt><dd><button class="btn sm" data-dspdf>${ic('down')} Download datasheet PDF</button></dd>` : ''}
           <dt>New agreement</dt><dd>${t.agr_start ? `${fmtDate(t.agr_start)} → ${fmtDate(t.agr_end)}` : `<span class="${t.status === 'OPEN' ? 'chip warn' : 'muted'}">${t.in_pre ? 'Entered at the datasheet step' : 'Not entered yet — needed before completion'}</span>`}
             ${t.can_set_dates ? `<div><button class="btn sm" id="setdates" style="margin-top:6px">${ic('cal')} ${t.agr_start ? 'Change' : 'Set'} new agreement dates</button></div>` : ''}</dd>
           ${t.monthly_rent != null ? `<dt>Monthly rent</dt><dd>LKR ${Number(t.monthly_rent).toLocaleString('en-LK', { minimumFractionDigits: 2 })}</dd>` : ''}
@@ -646,7 +646,12 @@ async function pgTicket(pg, id) {
     if (b.dataset.note === '1' && !f.note.value.trim()) { $('#aerr').innerHTML = `<div class="err">Please enter the reason in Remarks.</div>`; f.note.focus(); return; }
     $$('[data-act]', pg).forEach(x => x.disabled = true);
     try {
-      const extra = f.flow ? { flow: f.flow.value, rent: f.rent.value, agr_start: f.agr_start.value, agr_end: f.agr_end.value } : {};
+      let extra = {};
+      if (t.stage === 'PRE_DATASHEET') {
+        const ds = readDatasheet(f);
+        if (!f.ds_flow.value) throw new Error('Choose how the draft is prepared (Legal or LL).');
+        extra = { flow: f.ds_flow.value, agr_start: ds.pr_start, agr_end: ds.pr_end, rent: numOrNull(ds.pr_rent) == null ? '' : numOrNull(ds.pr_rent), data: ds };
+      }
       const r = await api('POST', `/api/tickets/${t.id}/action`, Object.assign({ action: b.dataset.act, date: f.date.value, note: f.note.value }, extra));
       if (r.ticket.status === 'COMPLETED') { confetti(); toast(`${r.ticket.site_id} completed — master data updated 🎉`, 'ok'); }
       else toast(`Moved to: ${r.ticket.stage_label}`, 'ok');
@@ -654,6 +659,13 @@ async function pgTicket(pg, id) {
     } catch (er) { $('#aerr').innerHTML = `<div class="err">${esc(er.message)}</div>`; $$('[data-act]', pg).forEach(x => x.disabled = false); }
   });
   $$('[data-revert]', pg).forEach(b => b.onclick = () => revertDialog(t));
+  $$('[data-dspdf]', pg).forEach(b => b.onclick = () => { try { datasheetPDF(t.datasheet); } catch (er) { toast(er.message, 'bad'); } });
+  if ($('#dsbox')) {   // datasheet form, auto-filled from the master data + Agreement Renewal Data Base + Revenue & opex
+    api('GET', `/api/site-ref?id=${encodeURIComponent(t.site_id)}`).then(ref => {
+      $('#dsbox').innerHTML = datasheetForm(t, ref);
+      bindDatasheet($('#actf'));
+    }).catch(er => { $('#dsbox').innerHTML = `<div class="err">${esc(er.message)}</div>`; });
+  }
   const cmf = $('#cmf');
   if (cmf) cmf.onsubmit = async e => { e.preventDefault(); try { await api('POST', `/api/tickets/${t.id}/comment`, { note: cmf.note.value }); route(); } catch (er) { toast(er.message, 'bad'); } };
   const sd = $('#setdates');
@@ -699,6 +711,144 @@ function revertDialog(t) {
     catch (er) { $('#rverr', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; btn.disabled = false; }
   };
 }
+// ---------- Datasheet (form + PDF in the layout of the sample data sheet)
+// a plain number (commas / "LKR" allowed); anything else such as "NA" or "137,500/- (Htll…)" is not a number
+const numOrNull = v => { if (v == null || v === '') return null; if (typeof v === 'number') return v; const s = String(v).replace(/,|\s|LKR|Rs\.?/gi, ''); return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : null; };
+const dsDate = s => { if (!s || !/^\d{4}-\d{2}-\d{2}/.test(s)) return s || ''; const d = new Date(s.slice(0, 10) + 'T00:00:00'); return `${d.getDate()}-${d.toLocaleString('en-GB', { month: 'short' })}-${d.getFullYear()}`; };
+const dsMoney = v => { const n = numOrNull(v); return n == null ? (v || '') : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+const dsPct = v => typeof v === 'number' ? (v * (Math.abs(v) <= 1 ? 100 : 1)).toFixed(2) + '%' : (v || '');
+function leasePeriod(a, b) {   // e.g. 1-Dec-2026 -> 28-Feb-2035 = "08 years 03 months" (a part month counts as a month)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(a || '') || !/^\d{4}-\d{2}-\d{2}$/.test(b || '') || b < a) return '';
+  const s = new Date(a + 'T00:00:00'), e = new Date(b + 'T00:00:00'); e.setDate(e.getDate() + 1);
+  let m = (e.getFullYear() - s.getFullYear()) * 12 + (e.getMonth() - s.getMonth()), d = e.getDate() - s.getDate();
+  if (d < 0) { m--; d += 30; } if (d > 0) m++;
+  const y = Math.floor(m / 12), mo = m % 12, p = n => String(n).padStart(2, '0');
+  return `${p(y)} year${y === 1 ? '' : 's'} ${p(mo)} month${mo === 1 ? '' : 's'}`;
+}
+const incPct = (ex, pr) => { const a = numOrNull(ex), b = numOrNull(pr); return a && b != null ? ((b - a) / a * 100).toFixed(2) + '%' : ''; };
+const DS_TYPE_DEFAULT = { RENEWAL: 0, OWNERSHIP: 1, NEW_SITE: 3 };
+function dsDefaults(t, ref) {
+  const r = ref.renewal || {}, m = ref.master || {}, f = ref.finance || {}, ok = v => v != null && v !== '' && v !== 0;
+  const isoOr = (...v) => v.find(x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)) || '';
+  const prevMonth = (() => { const d = new Date(); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()} ${d.toLocaleString('en-GB', { month: 'short' })}`; })();
+  return {
+    approval_type: window.SAM.APPROVAL_TYPES[DS_TYPE_DEFAULT[t.pre_type] || 0],
+    site_category: m.party ? (/hutch/i.test(m.party) ? 'Existing Hutch Site' : `${m.party} Sharing Site`) : (r.tower_owner || ''),
+    applied_date: todayISO(), site_id: t.site_id, site_name: t.site_name,
+    location_address: r.location_address || m.site_address || '', tower_type: r.tower_type || '', land_category: r.land_category || m.land_owner || '',
+    absolute_ownership: r.absolute_ownership || 'NA', owner_name: r.owner_name || '', owner_id: r.owner_id != null ? String(r.owner_id) : '',
+    owner_address: r.owner_address || '', owner_contact: [r.owner_contact, r.owner_contact2].filter(ok).map(String).join(' / '),
+    // existing = the current agreement (master dates, last datasheet's proposed terms)
+    ex_start: isoOr(m.agr_start, r.pr_start, r.ex_start), ex_end: isoOr(m.agr_end, r.pr_end, r.ex_end),
+    ex_rent: r.pr_rent ?? r.ex_rent ?? '', ex_deposit: r.pr_deposit || r.ex_deposit || 'NA', ex_revision: dsPct(r.pr_revision ?? r.ex_revision ?? ''),
+    ex_cycle: r.pr_cycle || r.ex_cycle || '', ex_method: r.pr_method || r.ex_method || '', ex_favor: r.pr_account || r.ex_account || '',
+    pr_start: t.agr_start || '', pr_end: t.agr_end || '', pr_rent: t.monthly_rent ?? '', pr_deposit: 'NA', pr_revision: dsPct(r.pr_revision ?? ''),
+    pr_cycle: r.pr_cycle || '', pr_method: 'Monthly', pr_first_payment: 'NA', pr_favor: r.pr_account || '',
+    termination: r.termination || 'Own Towers : 03 months\nSharing sites : 01 months', gs_ds_la: r.gs_ds_la || 'NA', relocation: r.relocation || 'NA',
+    revenue: f.net_total ?? '', sharing_income: f.sharing_income ?? 'NA', opex: f.opex ?? '', finance_as_of: f.as_of || prevMonth,
+    notes: '', prepared_by: S.user.name, flow: t.flow || '',
+  };
+}
+function datasheetForm(t, ref) {
+  const d = Object.assign(dsDefaults(t, ref), t.datasheet || {});
+  const inp = (k, type = 'text', extra = '') => `<input class="input" ${type === 'date' ? 'type="date"' : ''} name="ds_${k}" value="${esc(d[k] ?? '')}" ${extra}>`;
+  const ta = (k, rows = 2) => `<textarea class="input" name="ds_${k}" rows="${rows}" style="min-height:0">${esc(d[k] ?? '')}</textarea>`;
+  const row = (label, ex, pr) => `<tr><td class="small" style="font-weight:600">${label}</td><td>${ex}</td><td>${pr}</td></tr>`;
+  const src = [ref.master ? 'master data' : null, ref.renewal ? `Agreement Renewal Data Base (datasheet of ${fmtDate(ref.renewal.applied_date)})` : null, ref.finance ? `Revenue & opex (${esc(ref.finance.as_of || '')})` : null].filter(Boolean);
+  return `<div class="banner" style="margin:0 0 12px">${ic('sheet')}<div>${src.length ? 'Auto-filled from ' + src.join(', ') + '. Check and complete every field.' : 'No earlier records for this site — fill in the datasheet.'}</div></div>
+  <div class="form-grid">
+    <div class="field full"><label>Datasheet title (type of approval) *</label><select class="input" name="ds_approval_type">${window.SAM.APPROVAL_TYPES.map(a => `<option ${a === d.approval_type ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
+    <div class="field"><label>Site category (top right)</label>${inp('site_category', 'text', 'placeholder="e.g. Existing Hutch Site / Mobitel Sharing Site"')}</div>
+    <div class="field"><label>Data sheet applied date</label>${inp('applied_date', 'date')}</div>
+    <div class="field"><label>Draft prepared by *</label><select class="input" name="ds_flow"><option value="">Choose…</option><option value="LEGAL" ${d.flow === 'LEGAL' ? 'selected' : ''}>Draft done by Legal</option><option value="LL" ${d.flow === 'LL' ? 'selected' : ''}>Draft done by LL (Landlord)</option></select></div>
+    <div class="field"><label>Site</label><div class="input" style="background:var(--bg2)">${esc(t.site_id)} · ${esc(t.site_name)}</div><input type="hidden" name="ds_site_id" value="${esc(t.site_id)}"><input type="hidden" name="ds_site_name" value="${esc(t.site_name)}"></div>
+    <div class="field"><label>Site location address</label>${inp('location_address')}</div><div class="field"><label>Tower type</label>${inp('tower_type')}</div>
+    <div class="field"><label>Land category</label>${inp('land_category')}</div><div class="field"><label>Absolute ownership</label>${inp('absolute_ownership')}</div>
+    <div class="field"><label>Site owner's name</label>${inp('owner_name')}</div><div class="field"><label>Site owner's ID No. / BR No.</label>${inp('owner_id')}</div>
+    <div class="field"><label>Site owner's address</label>${inp('owner_address')}</div><div class="field"><label>Site owner's contact</label>${inp('owner_contact')}</div>
+  </div>
+  <div class="tbl-wrap" style="margin:14px 0"><table class="tbl"><thead><tr><th style="width:24%"></th><th>Existing</th><th>Proposed</th></tr></thead><tbody>
+    ${row('Commencement date', inp('ex_start', 'date'), inp('pr_start', 'date', 'required'))}
+    ${row('Agreement expiry date', inp('ex_end', 'date'), inp('pr_end', 'date', 'required'))}
+    ${row('Monthly rental (LKR)', inp('ex_rent'), `<div class="row" style="gap:6px">${inp('pr_rent')}<span class="chip info" id="ds_inc" title="Initial increase %"></span></div>`)}
+    ${row('Lease period', '<span class="small" id="ds_lease_ex"></span>', '<span class="small" id="ds_lease_pr"></span>')}
+    ${row('Security deposit (LKR)', inp('ex_deposit'), inp('pr_deposit'))}
+    ${row('Rent revision rate', inp('ex_revision'), inp('pr_revision'))}
+    ${row('Cycle', inp('ex_cycle'), inp('pr_cycle'))}
+    ${row('Payment method / (1st payment)', inp('ex_method'), `<div class="row" style="gap:6px">${inp('pr_method')}${inp('pr_first_payment', 'text', 'placeholder="1st payment"')}</div>`)}
+    ${row('Payment in favor of', ta('ex_favor'), ta('pr_favor'))}
+  </tbody></table></div>
+  <div class="form-grid">
+    <div class="field"><label>Termination notice</label>${ta('termination')}</div>
+    <div class="field"><label>GN / DS division / Local authority limits</label>${ta('gs_ds_la')}</div>
+    <div class="field"><label>Relocation cost & time to recover</label>${inp('relocation')}</div>
+    <div class="field"><label>Rev. & Cost — as per</label>${inp('finance_as_of', 'text', 'placeholder="e.g. 2026 Nov"')}</div>
+    <div class="field"><label>Voice and data revenue (LKR)</label>${inp('revenue')}</div>
+    <div class="field"><label>Sharing income</label>${inp('sharing_income')}</div>
+    <div class="field"><label>Opex (LKR)</label>${inp('opex')}</div>
+    <div class="field"><label>Prepared by</label>${inp('prepared_by')}</div>
+    <div class="field full"><label>Special notes & recommendations</label>${ta('notes', 3)}</div>
+  </div>
+  <div class="row" style="margin-top:10px"><button type="button" class="btn" id="dspdf">${ic('down')} Download datasheet PDF</button><span class="small muted">Download, check and email it for management approval — then save below.</span></div>`;
+}
+function readDatasheet(f) {
+  const o = {}; [...f.elements].forEach(el => { if (el.name && el.name.startsWith('ds_')) o[el.name.slice(3)] = el.value.trim(); });
+  o.ex_lease = leasePeriod(o.ex_start, o.ex_end); o.pr_lease = leasePeriod(o.pr_start, o.pr_end); o.increase = incPct(o.ex_rent, o.pr_rent);
+  return o;
+}
+function bindDatasheet(f) {
+  const upd = () => { const d = readDatasheet(f); $('#ds_inc').textContent = d.increase || '—'; $('#ds_lease_ex').textContent = d.ex_lease || '—'; $('#ds_lease_pr').textContent = d.pr_lease || '—'; };
+  [...f.elements].forEach(el => { if (el.name && el.name.startsWith('ds_')) el.addEventListener('input', upd); });
+  upd();
+  $('#dspdf').onclick = () => { try { datasheetPDF(readDatasheet(f)); } catch (er) { toast(er.message, 'bad'); } };
+}
+function datasheetPDF(d) {
+  if (!d) throw new Error('No datasheet saved for this ticket.');
+  if (!window.jspdf || !window.jspdf.jsPDF) throw new Error('PDF library did not load. Check your internet connection.');
+  const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
+  const G = [217, 217, 217], B = [221, 235, 247];
+  const L = (t, extra = {}) => Object.assign({ content: t, styles: { fontStyle: 'bold', fontSize: 7 } }, extra);
+  const V = (t, extra = {}) => Object.assign({ content: t == null ? '' : String(t), styles: { halign: 'center' } }, extra);
+  const C = (t, span, extra = {}) => V(t, Object.assign({ colSpan: span }, extra));
+  const exL = d.ex_lease || leasePeriod(d.ex_start, d.ex_end), prL = d.pr_lease || leasePeriod(d.pr_start, d.pr_end);
+  const body = [
+    [C(d.approval_type, 5, { styles: { fontStyle: 'bold', fillColor: G, halign: 'center', fontSize: 7.5 } }), C(d.site_category, 1, { styles: { fontStyle: 'bold', fillColor: G, halign: 'center', fontSize: 9 } })],
+    [L('Data Sheet\napplied date'), V(dsDate(d.applied_date)), L('Site Name &\nSite ID', { styles: { fontStyle: 'bold', halign: 'center', fontSize: 7 } }), C(d.site_id, 2, { styles: { fontStyle: 'bold', halign: 'center' } }), V(d.site_name, { styles: { fontStyle: 'bold', halign: 'center' } })],
+    [L('Site Location\nAddress'), C(d.location_address, 2), L('Tower Type'), C(d.tower_type, 2)],
+    [L('Land Category'), C(d.land_category, 2), L('Absolute Ownership'), C(d.absolute_ownership, 2)],
+    [L("Site Owner's Name"), C(d.owner_name, 2, { styles: { halign: 'center', minCellHeight: 34, valign: 'middle' } }), L("Site Owner's ID No. / BR No."), C(d.owner_id, 2)],
+    [L("Site Owner's Address"), C(d.owner_address, 2, { styles: { halign: 'center', minCellHeight: 30, valign: 'middle' } }), L("Site Owner's Contact"), C(d.owner_contact, 2)],
+    [V('', { styles: { fillColor: B } }), C('Existing', 2, { styles: { fontStyle: 'bold', halign: 'center', fillColor: B } }), C('Proposed', 3, { styles: { fontStyle: 'bold', halign: 'center', fillColor: B } })],
+    [L('Commencement date'), C(dsDate(d.ex_start), 2), C(dsDate(d.pr_start), 3)],
+    [L('Agreement expiry\ndate'), C(dsDate(d.ex_end), 2), C(dsDate(d.pr_end), 3)],
+    [L('Monthly Rental\n(LKR).\nInitial Increase %'), C(dsMoney(d.ex_rent), 2, { styles: { fontStyle: 'bold', halign: 'center', fontSize: 9, valign: 'middle' } }), C(dsMoney(d.pr_rent), 2, { styles: { fontStyle: 'bold', halign: 'center', fontSize: 9, valign: 'middle' } }), V(d.increase || incPct(d.ex_rent, d.pr_rent), { styles: { fontStyle: 'bold', halign: 'center', fontSize: 9, valign: 'middle' } })],
+    [L('Lease Period'), C(exL, 2), C(prL, 3)],
+    [L('Security Deposit -\nLKR'), C(d.ex_deposit, 2), C(d.pr_deposit, 3)],
+    [L('Rent Revision Rate'), C(d.ex_revision, 2), C(d.pr_revision, 3)],
+    [L('Cycle'), C(d.ex_cycle, 2), C(d.pr_cycle, 3)],
+    [L('Payment Method /\n(1st Payment)'), C(d.ex_method, 2, { styles: { fontStyle: 'bold', halign: 'center' } }), C(d.pr_method, 2, { styles: { fontStyle: 'bold', halign: 'center' } }), V(d.pr_first_payment)],
+    [L('Payment in Favor of'), C(d.ex_favor, 2, { styles: { halign: 'center', minCellHeight: 46, valign: 'middle' } }), C(d.pr_favor, 3, { styles: { halign: 'center', minCellHeight: 46, valign: 'middle' } })],
+    [L('Termination Notice'), C(d.termination, 5, { styles: { fontStyle: 'bold', halign: 'center', fontSize: 6.5 } })],
+    [L('GN Division:\nDS Division:\nLocal Authority limits :'), C(d.gs_ds_la, 2), L('Relocation cost &\nTime to Recover'), C(d.relocation, 2)],
+    [L(`Rev. & Cost\n(As per ${d.finance_as_of || ''})`), V(`Voice and Data Revenue : LKR ${dsMoney(d.revenue)}`, { colSpan: 2, styles: { fontStyle: 'bold', fillColor: B, halign: 'center' } }), V(`Sharing Income: ${d.sharing_income === '' || d.sharing_income == null ? 'NA' : (numOrNull(d.sharing_income) != null ? 'LKR ' + dsMoney(d.sharing_income) : d.sharing_income)}`, { styles: { fontStyle: 'bold', halign: 'center' } }), V(`Opex : LKR ${dsMoney(d.opex)}`, { colSpan: 2, styles: { fontStyle: 'bold', fillColor: B, halign: 'center' } })],
+    [L('Special Notes &\nRecommendations'), V(d.notes, { colSpan: 5, styles: { halign: 'left', minCellHeight: 60, valign: 'middle' } })],
+    [L('Prepared by :'), V(d.prepared_by, { styles: { minCellHeight: 30, valign: 'middle' } }), V(''), L('Checked by\nDep. Manager - SAQ NW', { styles: { fontSize: 6.5 } }), L('Senior Executive -\nTechno Eco. NW', { styles: { fontStyle: 'bold', fontSize: 6.5 } }), V('')],
+    [C('Checked & Recommended by', 6, { styles: { fontStyle: 'bold', fillColor: G, halign: 'center', fontSize: 7 } })],
+    [L('Assistant Manager\nFinance Reporting', { styles: { fontSize: 6.5, minCellHeight: 30 } }), C('', 2), L('GM - Infrastructure,\nNetwork', { styles: { fontSize: 6.5 } }), C('', 2)],
+    [C('Approval', 6, { styles: { fontStyle: 'bold', fillColor: G, halign: 'center', fontSize: 7 } })],
+    [C('Chief Technology & Information Officer', 3, { styles: { fontSize: 6.5, halign: 'center' } }), C('Head of Legal & Regulatory', 3, { styles: { fontSize: 6.5, halign: 'center' } })],
+    [C('', 3, { styles: { minCellHeight: 40 } }), C('', 3)],
+    [C('Chief Finance Officer', 3, { styles: { fontSize: 6.5, halign: 'center' } }), C('Chief Executive Officer', 3, { styles: { fontSize: 6.5, halign: 'center' } })],
+    [C('', 3, { styles: { minCellHeight: 40 } }), C('', 3)],
+  ];
+  doc.autoTable({
+    body, theme: 'grid', startY: 40, margin: { left: 40, right: 40 },
+    styles: { font: 'helvetica', fontSize: 7.5, textColor: 20, lineColor: 0, lineWidth: 0.6, cellPadding: 3, valign: 'middle', overflow: 'linebreak' },
+    columnStyles: { 0: { cellWidth: 88 }, 1: { cellWidth: 100 }, 2: { cellWidth: 70 }, 3: { cellWidth: 95 }, 4: { cellWidth: 82 }, 5: { cellWidth: 80 } },
+  });
+  doc.save(`Data sheet ${d.site_id || ''} ${dsDate(d.applied_date)}.pdf`);
+}
+
 function waitingOn(t) {
   const role = t.stage_role;
   if (role === 'LEGAL') return 'Waiting on the <b>Legal</b> team.';
@@ -761,7 +911,8 @@ async function pgMaster(pg) {
     $$('[data-renew]', pg).forEach(b => b.onclick = () => { S.prefill = { type: 'RENEWAL', site_id: b.dataset.renew, site_name: b.dataset.name }; location.hash = '#/new'; });
   };
   pg.innerHTML = head('Master data — Agreement list', 'The main site & agreement list used by every process. Typing a Site ID or Site Name on a new request fills in these details; completed tickets write their new agreement dates back here.',
-    `${d.can_download ? `<button class="btn primary" id="dlx">${ic('down')} Export Excel</button>` : '<span class="chip">Export: SAQ only</span>'}${d.can_import ? `<button class="btn" id="imp">${ic('sheet')} Import Excel</button>` : ''}`) + `
+    `${d.can_download ? `<button class="btn primary" id="dlx">${ic('down')} Export Excel</button>` : '<span class="chip">Export: SAQ only</span>'}${d.can_import ? `<button class="btn" id="imp">${ic('sheet')} Import Excel</button><button class="btn" id="impr">${ic('sheet')} Import Renewal Data Base</button>` : ''}`) + `
+    <div class="banner" id="rdbstat" style="margin:0 0 14px">${ic('sheet')}<div>Agreement Renewal Data Base: loading…</div></div>
     <div class="kpis">
       ${kpi('Main agreements', stats.main.toLocaleString(), 'sheet', 'brand', `${stats.sites.toLocaleString()} sites · ${stats.noAgr} without agreement`)}
       ${kpi('Sub agreements', stats.sub.toLocaleString(), 'list', 'info', 'Other parties on shared sites')}
@@ -781,6 +932,37 @@ async function pgMaster(pg) {
   $('#mexp').onchange = e => { F.exp = e.target.value; F.page = 0; drawTable(); };
   if ($('#dlx')) $('#dlx').onclick = () => download(window.SAM.downloadMaster);
   if ($('#imp')) $('#imp').onclick = importDialog;
+  if ($('#impr')) $('#impr').onclick = importRenewalDialog;
+  api('GET', '/api/renewal-stats').then(s => {
+    $('#rdbstat').innerHTML = `${ic('sheet')}<div>Datasheet auto-fill — <b>Agreement Renewal Data Base:</b> ${s.renewal.toLocaleString()} sites · <b>Revenue & opex:</b> ${s.finance.toLocaleString()} sites${s.as_of ? ` (as per ${esc(s.as_of)})` : ''}.${!s.renewal && !s.finance ? (d.can_import ? ' Use “Import Renewal Data Base” to load it.' : ' Ask the administrator to import it.') : ''}</div>`;
+  }).catch(() => { $('#rdbstat').remove(); });
+}
+function importRenewalDialog() {
+  const pm = (() => { const x = new Date(); x.setMonth(x.getMonth() - 1); return `${x.getFullYear()} ${x.toLocaleString('en-GB', { month: 'short' })}`; })();
+  const m = modal(`<div class="card-h">${ic('sheet', 'width=18')}<h3>Import Agreement Renewal Data Base</h3></div><div class="card-b stack">
+    <div class="small">Choose the <b>Agreement Renewal Data Base</b> workbook (.xlsm / .xlsx). Only the <b>New DB</b> sheet (latest datasheet per site) and the <b>Revenue and opex</b> sheet are read; all other sheets are ignored.</div>
+    <input class="input" type="file" id="rimpf" accept=".xlsm,.xlsx,.xls">
+    <div class="field"><label>Revenue & opex figures are as per</label><input class="input" id="rasof" value="${pm}"></div>
+    <div id="rimpinfo"></div>
+    <div class="row"><button type="button" class="btn right" data-close>Cancel</button><button class="btn danger" id="rimpgo" disabled>Replace renewal data</button></div></div>`);
+  let parsed = null;
+  $('#rimpf', m.el).onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#rimpinfo', m.el).innerHTML = '<div class="skeleton"></div>';
+    try {
+      parsed = window.SAM.parseRenewalWorkbook(await f.arrayBuffer());
+      $('#rimpinfo', m.el).innerHTML = `<div class="banner" style="margin:0">${ic('check')}<div><b>${parsed.rows.length.toLocaleString()}</b> sites with an earlier datasheet (New DB) and <b>${parsed.finance.length.toLocaleString()}</b> sites with revenue & opex found.</div></div>
+        <div class="banner warn" style="margin:10px 0 0">${ic('alert')}<div>This replaces the current renewal data base and revenue figures.</div></div>`;
+      $('#rimpgo', m.el).disabled = false;
+    } catch (er) { $('#rimpinfo', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; }
+  };
+  $('#rimpgo', m.el).onclick = async () => {
+    const b = $('#rimpgo', m.el); b.disabled = true;
+    try {
+      await window.SAM.importRenewal(parsed.rows, parsed.finance, $('#rasof', m.el).value.trim(), (i, n) => { b.textContent = `Importing… ${Math.round(i / n * 100)}%`; });
+      m.close(); toast('Agreement Renewal Data Base imported', 'ok'); route();
+    } catch (er) { $('#rimpinfo', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; b.disabled = false; b.textContent = 'Replace renewal data'; }
+  };
 }
 function importDialog() {
   const m = modal(`<div class="card-h">${ic('sheet', 'width=18')}<h3>Import master data (Excel)</h3></div><div class="card-b stack">
@@ -821,17 +1003,19 @@ async function pgProcess(pg) {
   pg.innerHTML = head('Process map', 'Live view of the block diagram — the badge on each step is the number of open tickets sitting there right now.', `<button class="btn" id="img">${ic('doc')} Original diagram</button>`) + `
   <div class="small muted" style="font-weight:700;margin:0 0 8px">Before the agreement — existing sites</div>
   <div class="card" style="margin-bottom:16px"><div class="card-b pmap">
-    <div class="lane"><div class="lane-l">Agreement renewal · LL accepts</div>${node('RN_CONTACT_LL')}${node('RN_COLLECT_DOC')}${node('PRE_DATASHEET')}<div class="node" style="border-style:dashed;border-color:var(--brand)"><b style="color:var(--brand)">→ Management sheet to Legal</b><span class="tiny muted">agreement process starts</span></div></div>
-    <div class="lane"><div class="lane-l">Agreement renewal · LL rejects</div><div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">LL rejects the offer</b></div>${node('RN_NEGOTIATE')}${node('RN_FINALIZE')}<div class="node" style="border-style:dashed"><b>→ joins at “Collect documents”</b></div></div>
-    <div class="lane"><div class="lane-l">Ownership change</div><div class="node" style="border-style:dashed"><b>LL sends termination notice</b><span class="tiny muted">case opened</span></div>${node('OC_PROCEED')}${node('OC_COLLECT_DOC')}${node('PRE_DATASHEET')}<div class="node" style="border-style:dashed;border-color:var(--brand)"><b style="color:var(--brand)">→ Management sheet to Legal</b></div></div>
+    <div class="lane"><div class="lane-l">Renewal / New site · LL accepts<div class="tiny muted" style="font-weight:500">Renewal: Chamika & Pumuditha · New site: Tharaka & Pumuditha</div></div>${node('RN_CONTACT_LL')}${node('RN_COLLECT_DOC')}${node('PRE_DATASHEET')}${node('PRE_APPROVAL')}<div class="node" style="border-style:dashed;border-color:var(--brand)"><b style="color:var(--brand)">Approved → management sheet to Legal</b><span class="tiny muted">agreement process starts</span></div></div>
+    <div class="lane"><div class="lane-l">Renewal / New site · LL rejects</div><div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">LL rejects the offer</b></div>${node('RN_NEGOTIATE')}${node('RN_FINALIZE')}<div class="node" style="border-style:dashed"><b>→ joins at “Collect documents”</b></div></div>
+    <div class="lane"><div class="lane-l">Ownership change</div><div class="node" style="border-style:dashed"><b>LL sends termination notice</b><span class="tiny muted">case opened</span></div>${node('OC_PROCEED')}${node('OC_COLLECT_DOC')}${node('PRE_DATASHEET')}${node('PRE_APPROVAL')}<div class="node" style="border-style:dashed;border-color:var(--brand)"><b style="color:var(--brand)">Approved → management sheet to Legal</b></div></div>
     <div class="lane"><div class="lane-l">Ownership · rent revision</div><div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">New LL demands rent revision</b></div>${node('OC_NEGOTIATE')}<div class="node" style="border-style:dashed"><b>→ joins at “Create datasheet”</b></div></div>
+    <div class="lane"><div class="lane-l">Not approved</div><div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">Management did not approve</b></div><div class="node" style="border-style:dashed"><b>→ redo from the start</b><span class="tiny muted">contact LL / termination notice</span></div></div>
   </div></div>
   <div class="small muted" style="font-weight:700;margin:0 0 8px">Agreement process</div>
   <div class="card"><div class="card-b pmap">
     <div class="lane"><div class="lane-l">1 · Draft done by LL</div>${mg}${['LL_DRAFT_TO_LEGAL', 'LEGAL_REVIEW', 'PASS_TO_LL', 'LL_PRINT_REVIEW'].map(k => node(k)).join('')}<div class="node" style="border-style:dashed"><b>→ joins at “Collect printed agreement”</b></div></div>
     <div class="lane"><div class="lane-l">2 · Draft done by Legal</div>${mg}${['LEGAL_DRAFT', 'DRAFT_POOL', 'LL_CONFIRM', 'PRINT_REQUEST'].map(k => node(k)).join('')}<div class="node" style="border-style:dashed;border-color:var(--bad)"><b style="color:var(--bad)">LL rejected draft</b><span class="tiny muted">→ back to Legal draft</span></div></div>
-    <div class="lane"><div class="lane-l">Common · via Vendor</div>${['COLLECT_PRINTED', 'VENDOR_HANDOVER', 'VENDOR_SIGNING', 'COLLECT_SIGNED', 'LEGAL_HANDOVER'].map(k => node(k)).join('')}<div class="node" style="border-color:var(--ok)"><b style="color:var(--ok)">Master data updated</b><span class="tiny muted">new agreement dates</span></div></div>
-    <div class="lane"><div class="lane-l">Common · direct</div>${node('COLLECT_PRINTED')}${node('DIRECT_SIGN')}${node('LEGAL_HANDOVER')}<div class="node" style="border-color:var(--ok)"><b style="color:var(--ok)">Master data updated</b><span class="tiny muted">new agreement dates</span></div></div>
+    <div class="lane"><div class="lane-l">Common · via Vendor</div>${['COLLECT_PRINTED', 'VENDOR_HANDOVER', 'VENDOR_SIGNING', 'COLLECT_SIGNED', 'LEGAL_HANDOVER'].map(k => node(k)).join('')}<div class="node" style="border-style:dashed"><b>→ Legal: stamp duty, signature & registration</b></div></div>
+    <div class="lane"><div class="lane-l">Common · direct</div>${node('COLLECT_PRINTED')}${node('DIRECT_SIGN')}${node('LEGAL_HANDOVER')}<div class="node" style="border-style:dashed"><b>→ Legal: stamp duty, signature & registration</b></div></div>
+    <div class="lane"><div class="lane-l">After handover to Legal</div>${['LG_STAMP_SIGN', 'LG_REGISTRATION', 'LG_REG_HANDOVER', 'SAQ_LL_COPY'].map(k => node(k)).join('')}<div class="node" style="border-color:var(--ok)"><b style="color:var(--ok)">Complete — master data updated</b><span class="tiny muted">new agreement dates</span></div></div>
   </div></div>
   <div class="grid g2" style="margin-top:16px">
     <div class="card"><div class="card-h"><h3>Rules built into the system</h3></div><div class="card-b small" style="line-height:1.7">
