@@ -171,7 +171,9 @@ window.SAM = window.SAM || {};
     },
     renewal_import(a) {
       if (me().dept !== 'ADMIN') fail('Admin only.');
-      if (a.replace) { S.renewal = {}; S.finance = {}; }
+      // replace only what this file brings: a Revenue & opex-only file keeps the renewal data base, and vice versa
+      if (a.replace && (a.rows || []).length) S.renewal = {};
+      if (a.replace && (a.finance || []).length) S.finance = {};
       let n = 0;
       (a.rows || []).forEach(r => { const p = S.renewal[r.site_id]; if (!p || String(r.applied_date || '') >= String(p.applied_date || '')) { S.renewal[r.site_id] = r; n++; } });
       (a.finance || []).forEach(f => { S.finance[f.site_id] = Object.assign({}, f, { as_of: a.as_of || null }); n++; });

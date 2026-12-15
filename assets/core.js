@@ -361,9 +361,14 @@ window.SAM = window.SAM || {};
   const num = v => { if (v == null || v === '' || v === '-') return null; const n = typeof v === 'number' ? v : Number(String(v).replace(/[, ]/g, '')); return isNaN(n) ? null : n; };
   M.parseRenewalWorkbook = function (buf) {
     if (!window.XLSX) throw new Error('Excel library did not load. Check your internet connection.');
-    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    // read the sheet list first, then only the sheets we need (the full .xlsm is large and slow to read in a browser)
+    let names = [];
+    try { names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames || []; } catch (e) { names = []; }
+    const want = names.filter(n => /new\s*db|revenue|opex|finance/i.test(n));
+    const wb = XLSX.read(buf, Object.assign({ type: 'array', cellDates: true }, want.length ? { sheets: want } : {}));
     const latest = new Map(); const finance = [];
     wb.SheetNames.forEach(name => {
+      if (!wb.Sheets[name]) return;
       const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null });
       const hi = aoa.findIndex((r, i) => i < 10 && norm(r[0]) === 'site id' && r.filter(c => norm(c) === 'commencement date').length >= 2);
       if (hi >= 0) {   // New DB
@@ -373,24 +378,36 @@ window.SAM = window.SAM || {};
           const site = cellVal(r[col.site_id]); if (!site || typeof site !== 'string' || !/^[A-Z]{2,4}\d{2,4}/i.test(site)) return;
           const o = {}; Object.keys(col).forEach(f => { const v = cellVal(r[col[f]]); if (v != null) o[f] = v; });
           o.site_id = site.toUpperCase();
+          // applied date must be a real date: "10/28/2024" -> 2024-10-28; text such as "In Pro" / "NA" is kept as a note only
+          if (o.applied_date != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(o.applied_date))) {
+            const raw = String(o.applied_date).trim(), us = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(raw);
+            const iso = us && +us[2] > 12 ? `${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}` : toISO(raw);
+            if (iso && !isNaN(new Date(iso + 'T00:00:00'))) o.applied_date = iso; else { o.applied_note = raw; delete o.applied_date; }
+          }
           const prev = latest.get(o.site_id);
           if (!prev || String(o.applied_date || '') >= String(prev.applied_date || '')) latest.set(o.site_id, o);
         });
         return;
       }
-      const fi = aoa.findIndex((r, i) => i < 5 && norm(r[0]) === 'new sic');
-      if (fi >= 0) {   // Revenue and opex
-        const h = aoa[fi].map(norm), c = k => h.findIndex(x => x.startsWith(k));
-        const ci = { d: c('net data'), v: c('net voice'), t: c('net total'), s: c('total sharing'), o: c('total network opex') };
+      // Revenue and opex: the "Revenue and opex" sheet (first column "New SIC"), or a separate sheet with
+      // Site ID + Revenue + Sharing income + Opex columns
+      const fi = aoa.findIndex((r, i) => i < 10 && (norm(r[0]) === 'new sic' || (r.some(c => /^(new sic|site id)$/.test(norm(c))) && r.some(c => norm(c).includes('opex')))));
+      if (fi >= 0) {
+        const h = aoa[fi].map(norm), c = (...ks) => { for (const k of ks) { const i = h.findIndex(x => x.startsWith(k)); if (i >= 0) return i; } return -1; };
+        const ci = { id: Math.max(0, c('new sic', 'site id')), d: c('net data'), v: c('net voice'), t: c('net total', 'voice and data revenue', 'voice & data revenue', 'revenue', 'total revenue'),
+          s: c('total sharing', 'sharing income', 'sharing'), o: c('total network opex', 'opex', 'total opex') };
+        const g = (r, i) => i >= 0 ? num(r[i]) : null;
         aoa.slice(fi + 1).forEach(r => {
-          const site = cellVal(r[0]); if (!site || typeof site !== 'string') return;
-          finance.push({ site_id: site.toUpperCase(), net_data: num(r[ci.d]), net_voice: num(r[ci.v]), net_total: num(r[ci.t]), sharing_income: num(r[ci.s]), opex: num(r[ci.o]) });
+          const site = cellVal(r[ci.id]); if (!site || typeof site !== 'string' || /\s/.test(site.trim())) return;
+          finance.push({ site_id: site.trim().toUpperCase(), net_data: g(r, ci.d), net_voice: g(r, ci.v), net_total: g(r, ci.t), sharing_income: g(r, ci.s), opex: g(r, ci.o) });
         });
       }
     });
     const rows = [...latest.values()];
-    if (!rows.length && !finance.length) throw new Error('No "New DB" or "Revenue and opex" sheet found in this workbook.');
-    return { rows, finance };
+    // one finance row per site (last one wins) — the database upsert can't touch the same site twice in one batch
+    const fin = [...new Map(finance.map(f => [f.site_id, f])).values()];
+    if (!rows.length && !fin.length) throw new Error('No "New DB" sheet or Revenue & opex columns (Site ID, Revenue, Sharing income, Opex) found in this workbook.');
+    return { rows, finance: fin };
   };
   M.importRenewal = async function (rows, finance, asOf, onProgress) {
     if (!isAdmin(M.me)) throw new Error('Only the administrator can import the Agreement Renewal Data Base.');
@@ -554,6 +571,13 @@ window.SAM = window.SAM || {};
         need();
         const id = String(q('id') || '').trim().toUpperCase();
         const ref = await B.fetchSiteRef(id);
+        // no row in the Agreement Renewal Data Base: use the latest datasheet made in this system for the site
+        const own = Number(q('ticket')) || 0;
+        const prev = db().tickets.filter(x => x.id !== own && String(x.site_id || '').toUpperCase() === id && x.datasheet && typeof x.datasheet === 'object')
+          .sort((a, b) => String(b.datasheet.applied_date || b.datasheet_on || '').localeCompare(String(a.datasheet.applied_date || a.datasheet_on || '')))[0];
+        if (prev && (!ref.renewal || String(prev.datasheet.applied_date || '') >= String(ref.renewal.applied_date || ''))) {
+          const p = prev.datasheet; ref.renewal = Object.assign({}, p, { pr_account: p.pr_favor, ex_account: p.ex_favor, owner_contact2: null, from_ticket: prev.ref || null });
+        }
         return Object.assign(ref, { master: MI.main.get(id) || null, subs: MI.subs.get(id) || [] });
       }
       case R === 'POST tickets/:id/action': {

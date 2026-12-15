@@ -661,7 +661,7 @@ async function pgTicket(pg, id) {
   $$('[data-revert]', pg).forEach(b => b.onclick = () => revertDialog(t));
   $$('[data-dspdf]', pg).forEach(b => b.onclick = () => { try { datasheetPDF(t.datasheet); } catch (er) { toast(er.message, 'bad'); } });
   if ($('#dsbox')) {   // datasheet form, auto-filled from the master data + Agreement Renewal Data Base + Revenue & opex
-    api('GET', `/api/site-ref?id=${encodeURIComponent(t.site_id)}`).then(ref => {
+    api('GET', `/api/site-ref?id=${encodeURIComponent(t.site_id)}&ticket=${t.id}`).then(ref => {
       $('#dsbox').innerHTML = datasheetForm(t, ref);
       bindDatasheet($('#actf'));
     }).catch(er => { $('#dsbox').innerHTML = `<div class="err">${esc(er.message)}</div>`; });
@@ -727,6 +727,20 @@ function leasePeriod(a, b) {   // e.g. 1-Dec-2026 -> 28-Feb-2035 = "08 years 03 
 }
 const incPct = (ex, pr) => { const a = numOrNull(ex), b = numOrNull(pr); return a && b != null ? ((b - a) / a * 100).toFixed(2) + '%' : ''; };
 const DS_TYPE_DEFAULT = { RENEWAL: 0, OWNERSHIP: 1, NEW_SITE: 3 };
+// Tower type = height (m) + structure, e.g. "60m GF_Tower"; Wallmount has no height
+const TOWER_TYPES = ['GF_Tower', 'GF_Pole', 'RT_Tower', 'RT_Pole', 'Wallmount', 'COW', 'Tripod_Tower', 'Monopole', 'IBS'];
+const NO_HEIGHT = ['Wallmount', 'IBS'];
+function splitTower(s) {   // "60m GF_Tower" / "20 m RT pole" / "Roof top tower" -> { h, type, other }
+  s = String(s || '').trim(); if (!s) return { h: '', type: '', other: '' };
+  const hm = /(\d+(?:\.\d+)?)\s*(?:m(?![a-z])|meter|metre|mtr)/i.exec(s) || /^(\d+(?:\.\d+)?)(?![\d.])/.exec(s);
+  const w = ' ' + s.toLowerCase().replace(/[^a-z0-9.]+/g, ' ').replace(/(\d)m /g, '$1 m ') + ' ', has = re => re.test(w);
+  const pole = has(/ pole/), type = has(/wall ?mount| wall /) ? 'Wallmount' : has(/ cow |cell on wheel/) ? 'COW' : has(/ibs|in ?building/) ? 'IBS'
+    : has(/tripod/) ? 'Tripod_Tower' : has(/mono ?pole/) ? 'Monopole'
+    : has(/ rt |roof ?top| roof /) ? (pole ? 'RT_Pole' : 'RT_Tower') : has(/ gf |ground| gbt | bgt | ss /) ? (pole ? 'GF_Pole' : 'GF_Tower')
+    : pole ? 'GF_Pole' : has(/ tower/) ? 'GF_Tower' : '';
+  return { h: hm ? hm[1] : '', type: type || 'Other', other: type ? '' : (hm ? s.replace(hm[0], '').replace(/^[\s_-]+/, '') : s) || s };
+}
+const joinTower = (h, type, other) => { const t = type === 'Other' ? String(other || '').trim() : type; if (!t) return h ? `${h}m` : ''; return h && !NO_HEIGHT.includes(type) ? `${h}m ${t}` : t; };
 function dsDefaults(t, ref) {
   const r = ref.renewal || {}, m = ref.master || {}, f = ref.finance || {}, ok = v => v != null && v !== '' && v !== 0;
   const isoOr = (...v) => v.find(x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)) || '';
@@ -735,8 +749,8 @@ function dsDefaults(t, ref) {
     approval_type: window.SAM.APPROVAL_TYPES[DS_TYPE_DEFAULT[t.pre_type] || 0],
     site_category: m.party ? (/hutch/i.test(m.party) ? 'Existing Hutch Site' : `${m.party} Sharing Site`) : (r.tower_owner || ''),
     applied_date: todayISO(), site_id: t.site_id, site_name: t.site_name,
-    location_address: r.location_address || m.site_address || '', tower_type: r.tower_type || '', land_category: r.land_category || m.land_owner || '',
-    absolute_ownership: r.absolute_ownership || 'NA', owner_name: r.owner_name || '', owner_id: r.owner_id != null ? String(r.owner_id) : '',
+    location_address: r.location_address || m.site_address || '', tower_type: r.tower_type || '', land_category: r.land_category || '',
+    absolute_ownership: r.absolute_ownership || 'NA', owner_name: r.owner_name || m.land_owner || '', owner_id: r.owner_id != null ? String(r.owner_id) : '',
     owner_address: r.owner_address || '', owner_contact: [r.owner_contact, r.owner_contact2].filter(ok).map(String).join(' / '),
     // existing = the current agreement (master dates, last datasheet's proposed terms)
     ex_start: isoOr(m.agr_start, r.pr_start, r.ex_start), ex_end: isoOr(m.agr_end, r.pr_end, r.ex_end),
@@ -751,10 +765,11 @@ function dsDefaults(t, ref) {
 }
 function datasheetForm(t, ref) {
   const d = Object.assign(dsDefaults(t, ref), t.datasheet || {});
+  const tw = d.tower_kind != null ? { h: d.tower_h || '', type: d.tower_kind || '', other: d.tower_other || '' } : splitTower(d.tower_type);
   const inp = (k, type = 'text', extra = '') => `<input class="input" ${type === 'date' ? 'type="date"' : ''} name="ds_${k}" value="${esc(d[k] ?? '')}" ${extra}>`;
   const ta = (k, rows = 2) => `<textarea class="input" name="ds_${k}" rows="${rows}" style="min-height:0">${esc(d[k] ?? '')}</textarea>`;
   const row = (label, ex, pr) => `<tr><td class="small" style="font-weight:600">${label}</td><td>${ex}</td><td>${pr}</td></tr>`;
-  const src = [ref.master ? 'master data' : null, ref.renewal ? `Agreement Renewal Data Base (datasheet of ${fmtDate(ref.renewal.applied_date)})` : null, ref.finance ? `Revenue & opex (${esc(ref.finance.as_of || '')})` : null].filter(Boolean);
+  const src = [ref.master ? 'master data' : null, ref.renewal ? (ref.renewal.from_ticket ? `the earlier datasheet of ${esc(ref.renewal.from_ticket)} (${fmtDate(ref.renewal.applied_date)})` : `Agreement Renewal Data Base (datasheet of ${fmtDate(ref.renewal.applied_date)})`) : null, ref.finance ? `Revenue & opex (${esc(ref.finance.as_of || '')})` : null].filter(Boolean);
   return `<div class="banner" style="margin:0 0 12px">${ic('sheet')}<div>${src.length ? 'Auto-filled from ' + src.join(', ') + '. Check and complete every field.' : 'No earlier records for this site — fill in the datasheet.'}</div></div>
   <div class="form-grid">
     <div class="field full"><label>Datasheet title (type of approval) *</label><select class="input" name="ds_approval_type">${window.SAM.APPROVAL_TYPES.map(a => `<option ${a === d.approval_type ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
@@ -762,7 +777,12 @@ function datasheetForm(t, ref) {
     <div class="field"><label>Data sheet applied date</label>${inp('applied_date', 'date')}</div>
     <div class="field"><label>Draft prepared by *</label><select class="input" name="ds_flow"><option value="">Choose…</option><option value="LEGAL" ${d.flow === 'LEGAL' ? 'selected' : ''}>Draft done by Legal</option><option value="LL" ${d.flow === 'LL' ? 'selected' : ''}>Draft done by LL (Landlord)</option></select></div>
     <div class="field"><label>Site</label><div class="input" style="background:var(--bg2)">${esc(t.site_id)} · ${esc(t.site_name)}</div><input type="hidden" name="ds_site_id" value="${esc(t.site_id)}"><input type="hidden" name="ds_site_name" value="${esc(t.site_name)}"></div>
-    <div class="field"><label>Site location address</label>${inp('location_address')}</div><div class="field"><label>Tower type</label>${inp('tower_type')}</div>
+    <div class="field"><label>Site location address</label>${inp('location_address')}</div>
+    <div class="field"><label>Tower height (m) & tower type</label><div class="row" style="gap:6px;flex-wrap:nowrap">
+      <input class="input" type="number" min="0" step="0.5" name="ds_tower_h" value="${esc(tw.h)}" placeholder="Height (m)" style="max-width:120px" ${NO_HEIGHT.includes(tw.type) ? 'disabled' : ''}>
+      <select class="input" name="ds_tower_kind"><option value="">Tower type…</option>${[...TOWER_TYPES, 'Other'].map(x => `<option value="${x}" ${x === tw.type ? 'selected' : ''}>${x === 'Wallmount' ? 'Wallmount (no height)' : x === 'Other' ? 'Other (type it)' : x}</option>`).join('')}</select>
+      <input class="input" name="ds_tower_other" value="${esc(tw.other)}" placeholder="Type" style="${tw.type === 'Other' ? '' : 'display:none'}"></div>
+      <div class="tiny muted" style="margin-top:4px">On the datasheet: <b id="ds_tower_view">${esc(joinTower(tw.h, tw.type, tw.other) || '—')}</b></div></div>
     <div class="field"><label>Land category</label>${inp('land_category')}</div><div class="field"><label>Absolute ownership</label>${inp('absolute_ownership')}</div>
     <div class="field"><label>Site owner's name</label>${inp('owner_name')}</div><div class="field"><label>Site owner's ID No. / BR No.</label>${inp('owner_id')}</div>
     <div class="field"><label>Site owner's address</label>${inp('owner_address')}</div><div class="field"><label>Site owner's contact</label>${inp('owner_contact')}</div>
@@ -775,7 +795,7 @@ function datasheetForm(t, ref) {
     ${row('Security deposit (LKR)', inp('ex_deposit'), inp('pr_deposit'))}
     ${row('Rent revision rate', inp('ex_revision'), inp('pr_revision'))}
     ${row('Cycle', inp('ex_cycle'), inp('pr_cycle'))}
-    ${row('Payment method / (1st payment)', inp('ex_method'), `<div class="row" style="gap:6px">${inp('pr_method')}${inp('pr_first_payment', 'text', 'placeholder="1st payment"')}</div>`)}
+    ${row('Payment method / 1st / Adv Payment- WHT impact', inp('ex_method'), `<div class="row" style="gap:6px;align-items:flex-end"><div style="flex:1"><div class="tiny muted">Payment method</div>${inp('pr_method')}</div><div style="flex:1"><div class="tiny muted" style="font-weight:600">1st / Adv Payment- WHT impact</div>${inp('pr_first_payment', 'text', 'placeholder="e.g. NA / amount"')}</div></div>`)}
     ${row('Payment in favor of', ta('ex_favor'), ta('pr_favor'))}
   </tbody></table></div>
   <div class="form-grid">
@@ -793,18 +813,26 @@ function datasheetForm(t, ref) {
 }
 function readDatasheet(f) {
   const o = {}; [...f.elements].forEach(el => { if (el.name && el.name.startsWith('ds_')) o[el.name.slice(3)] = el.value.trim(); });
+  if ('tower_kind' in o) o.tower_type = joinTower(o.tower_h, o.tower_kind, o.tower_other);
   o.ex_lease = leasePeriod(o.ex_start, o.ex_end); o.pr_lease = leasePeriod(o.pr_start, o.pr_end); o.increase = incPct(o.ex_rent, o.pr_rent);
   return o;
 }
 function bindDatasheet(f) {
-  const upd = () => { const d = readDatasheet(f); $('#ds_inc').textContent = d.increase || '—'; $('#ds_lease_ex').textContent = d.ex_lease || '—'; $('#ds_lease_pr').textContent = d.pr_lease || '—'; };
-  [...f.elements].forEach(el => { if (el.name && el.name.startsWith('ds_')) el.addEventListener('input', upd); });
+  const kind = f.elements.ds_tower_kind;
+  if (kind) kind.addEventListener('change', () => {
+    const noH = NO_HEIGHT.includes(kind.value); f.elements.ds_tower_h.disabled = noH; if (noH) f.elements.ds_tower_h.value = '';
+    f.elements.ds_tower_other.style.display = kind.value === 'Other' ? '' : 'none'; if (kind.value === 'Other') f.elements.ds_tower_other.focus();
+  });
+  const upd = () => { const d = readDatasheet(f); if ($('#ds_tower_view')) $('#ds_tower_view').textContent = d.tower_type || '—'; $('#ds_inc').textContent = d.increase || '—'; $('#ds_lease_ex').textContent = d.ex_lease || '—'; $('#ds_lease_pr').textContent = d.pr_lease || '—'; };
+  [...f.elements].forEach(el => { if (el.name && el.name.startsWith('ds_')) { el.addEventListener('input', upd); el.addEventListener('change', upd); } });
   upd();
   $('#dspdf').onclick = () => { try { datasheetPDF(readDatasheet(f)); } catch (er) { toast(er.message, 'bad'); } };
 }
 function datasheetPDF(d) {
   if (!d) throw new Error('No datasheet saved for this ticket.');
   if (!window.jspdf || !window.jspdf.jsPDF) throw new Error('PDF library did not load. Check your internet connection.');
+  // signature boxes as tall as fits on one A4 page (long notes leave less room)
+  for (const SIG of [58, 50, 42, 34, 26]) {
   const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
   const G = [217, 217, 217], B = [221, 235, 247];
   const L = (t, extra = {}) => Object.assign({ content: t, styles: { fontStyle: 'bold', fontSize: 7 } }, extra);
@@ -826,27 +854,31 @@ function datasheetPDF(d) {
     [L('Security Deposit -\nLKR'), C(d.ex_deposit, 2), C(d.pr_deposit, 3)],
     [L('Rent Revision Rate'), C(d.ex_revision, 2), C(d.pr_revision, 3)],
     [L('Cycle'), C(d.ex_cycle, 2), C(d.pr_cycle, 3)],
-    [L('Payment Method /\n(1st Payment)'), C(d.ex_method, 2, { styles: { fontStyle: 'bold', halign: 'center' } }), C(d.pr_method, 2, { styles: { fontStyle: 'bold', halign: 'center' } }), V(d.pr_first_payment)],
+    [L('Payment Method /\n1st / Adv Payment-\nWHT impact'), C(d.ex_method, 2, { styles: { fontStyle: 'bold', halign: 'center' } }), C(d.pr_method, 2, { styles: { fontStyle: 'bold', halign: 'center' } }), V(`1st / Adv Payment-\nWHT impact:\n${d.pr_first_payment || 'NA'}`, { styles: { halign: 'center', fontSize: 6.5 } })],
     [L('Payment in Favor of'), C(d.ex_favor, 2, { styles: { halign: 'center', minCellHeight: 46, valign: 'middle' } }), C(d.pr_favor, 3, { styles: { halign: 'center', minCellHeight: 46, valign: 'middle' } })],
     [L('Termination Notice'), C(d.termination, 5, { styles: { fontStyle: 'bold', halign: 'center', fontSize: 6.5 } })],
     [L('GN Division:\nDS Division:\nLocal Authority limits :'), C(d.gs_ds_la, 2), L('Relocation cost &\nTime to Recover'), C(d.relocation, 2)],
     [L(`Rev. & Cost\n(As per ${d.finance_as_of || ''})`), V(`Voice and Data Revenue : LKR ${dsMoney(d.revenue)}`, { colSpan: 2, styles: { fontStyle: 'bold', fillColor: B, halign: 'center' } }), V(`Sharing Income: ${d.sharing_income === '' || d.sharing_income == null ? 'NA' : (numOrNull(d.sharing_income) != null ? 'LKR ' + dsMoney(d.sharing_income) : d.sharing_income)}`, { styles: { fontStyle: 'bold', halign: 'center' } }), V(`Opex : LKR ${dsMoney(d.opex)}`, { colSpan: 2, styles: { fontStyle: 'bold', fillColor: B, halign: 'center' } })],
     [L('Special Notes &\nRecommendations'), V(d.notes, { colSpan: 5, styles: { halign: 'left', minCellHeight: 60, valign: 'middle' } })],
-    [L('Prepared by :'), V(d.prepared_by, { styles: { minCellHeight: 30, valign: 'middle' } }), V(''), L('Checked by\nDep. Manager - SAQ NW', { styles: { fontSize: 6.5 } }), L('Senior Executive -\nTechno Eco. NW', { styles: { fontStyle: 'bold', fontSize: 6.5 } }), V('')],
+    // signature rows: the name sits at the bottom of a tall cell, leaving room above it for an e-signature
+    [L('Prepared by :', { styles: { fontStyle: 'bold', fontSize: 7, minCellHeight: SIG } }), C(`\n\n\n${d.prepared_by || ''}`, 2, { styles: { valign: 'bottom', halign: 'center', fontSize: 7 } }), L('Checked by\nDep. Manager - SAQ NW', { styles: { fontSize: 6.5, valign: 'bottom' } }), L('Senior Executive -\nTechno Eco. NW', { styles: { fontStyle: 'bold', fontSize: 6.5, valign: 'bottom' } }), V('')],
     [C('Checked & Recommended by', 6, { styles: { fontStyle: 'bold', fillColor: G, halign: 'center', fontSize: 7 } })],
-    [L('Assistant Manager\nFinance Reporting', { styles: { fontSize: 6.5, minCellHeight: 30 } }), C('', 2), L('GM - Infrastructure,\nNetwork', { styles: { fontSize: 6.5 } }), C('', 2)],
+    [L('Assistant Manager\nFinance Reporting', { styles: { fontSize: 6.5, minCellHeight: SIG, valign: 'bottom' } }), C('', 2), L('GM - Infrastructure,\nNetwork', { styles: { fontSize: 6.5, valign: 'bottom' } }), C('', 2)],
     [C('Approval', 6, { styles: { fontStyle: 'bold', fillColor: G, halign: 'center', fontSize: 7 } })],
     [C('Chief Technology & Information Officer', 3, { styles: { fontSize: 6.5, halign: 'center' } }), C('Head of Legal & Regulatory', 3, { styles: { fontSize: 6.5, halign: 'center' } })],
-    [C('', 3, { styles: { minCellHeight: 40 } }), C('', 3)],
+    [C('', 3, { styles: { minCellHeight: SIG } }), C('', 3)],
     [C('Chief Finance Officer', 3, { styles: { fontSize: 6.5, halign: 'center' } }), C('Chief Executive Officer', 3, { styles: { fontSize: 6.5, halign: 'center' } })],
-    [C('', 3, { styles: { minCellHeight: 40 } }), C('', 3)],
+    [C('', 3, { styles: { minCellHeight: SIG } }), C('', 3)],
   ];
   doc.autoTable({
-    body, theme: 'grid', startY: 40, margin: { left: 40, right: 40 },
+    body, theme: 'grid', startY: 30, margin: { left: 40, right: 40, top: 30, bottom: 24 },
     styles: { font: 'helvetica', fontSize: 7.5, textColor: 20, lineColor: 0, lineWidth: 0.6, cellPadding: 3, valign: 'middle', overflow: 'linebreak' },
     columnStyles: { 0: { cellWidth: 88 }, 1: { cellWidth: 100 }, 2: { cellWidth: 70 }, 3: { cellWidth: 95 }, 4: { cellWidth: 82 }, 5: { cellWidth: 80 } },
   });
+  if (doc.getNumberOfPages() > 1 && SIG > 26) continue;
   doc.save(`Data sheet ${d.site_id || ''} ${dsDate(d.applied_date)}.pdf`);
+  return;
+  }
 }
 
 function waitingOn(t) {
@@ -940,19 +972,23 @@ async function pgMaster(pg) {
 function importRenewalDialog() {
   const pm = (() => { const x = new Date(); x.setMonth(x.getMonth() - 1); return `${x.getFullYear()} ${x.toLocaleString('en-GB', { month: 'short' })}`; })();
   const m = modal(`<div class="card-h">${ic('sheet', 'width=18')}<h3>Import Agreement Renewal Data Base</h3></div><div class="card-b stack">
-    <div class="small">Choose the <b>Agreement Renewal Data Base</b> workbook (.xlsm / .xlsx). Only the <b>New DB</b> sheet (latest datasheet per site) and the <b>Revenue and opex</b> sheet are read; all other sheets are ignored.</div>
-    <input class="input" type="file" id="rimpf" accept=".xlsm,.xlsx,.xls">
+    <div class="small">Choose the <b>Agreement Renewal Data Base</b> workbook (.xlsm / .xlsx). Only the <b>New DB</b> sheet (latest datasheet per site) and the <b>Revenue and opex</b> sheet are read; all other sheets are ignored.<br>
+      To update only the revenue figures, choose a separate Excel file with the columns <b>Site ID</b>, <b>Revenue</b> (or Net Total), <b>Sharing income</b> and <b>Opex</b>. A file replaces only what it contains.</div>
+    <input class="input" type="file" id="rimpf" accept=".xlsm,.xlsx,.xls,.csv">
     <div class="field"><label>Revenue & opex figures are as per</label><input class="input" id="rasof" value="${pm}"></div>
     <div id="rimpinfo"></div>
     <div class="row"><button type="button" class="btn right" data-close>Cancel</button><button class="btn danger" id="rimpgo" disabled>Replace renewal data</button></div></div>`);
   let parsed = null;
   $('#rimpf', m.el).onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    $('#rimpinfo', m.el).innerHTML = '<div class="skeleton"></div>';
+    $('#rimpgo', m.el).disabled = true; parsed = null;
+    $('#rimpinfo', m.el).innerHTML = `<div class="banner" style="margin:0">${ic('clock')}<div>Reading <b>${esc(f.name)}</b> (${(f.size / 1048576).toFixed(1)} MB)… a large workbook can take up to a minute — keep this window open.</div></div>`;
+    await new Promise(r => setTimeout(r, 60));   // let the message paint before the browser gets busy
     try {
       parsed = window.SAM.parseRenewalWorkbook(await f.arrayBuffer());
+      const what = [parsed.rows.length ? 'the renewal data base' : null, parsed.finance.length ? 'the revenue & opex figures' : null].filter(Boolean).join(' and ');
       $('#rimpinfo', m.el).innerHTML = `<div class="banner" style="margin:0">${ic('check')}<div><b>${parsed.rows.length.toLocaleString()}</b> sites with an earlier datasheet (New DB) and <b>${parsed.finance.length.toLocaleString()}</b> sites with revenue & opex found.</div></div>
-        <div class="banner warn" style="margin:10px 0 0">${ic('alert')}<div>This replaces the current renewal data base and revenue figures.</div></div>`;
+        <div class="banner warn" style="margin:10px 0 0">${ic('alert')}<div>This replaces ${what}. Click <b>Replace renewal data</b> to save it.</div></div>`;
       $('#rimpgo', m.el).disabled = false;
     } catch (er) { $('#rimpinfo', m.el).innerHTML = `<div class="err">${esc(er.message)}</div>`; }
   };
